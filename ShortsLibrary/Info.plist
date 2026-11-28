@@ -35,8 +35,6 @@
 	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将已保存的视频和图片导出到相册</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UISupportedInterfaceOrientations</key>

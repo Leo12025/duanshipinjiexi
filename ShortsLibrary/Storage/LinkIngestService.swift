@@ -51,23 +51,7 @@ enum LinkIngestService {
             return try await task.value
         }
         let task = Task {
-            await LiveActivityManager.shared.startParsing(host: url.host())
-            do {
-                let outcome = try await ingestUncached(url: url, modelContext: modelContext)
-                await LiveActivityManager.shared.finishParsing(
-                    success: true,
-                    title: outcome.item.title,
-                    message: nil
-                )
-                return outcome
-            } catch {
-                await LiveActivityManager.shared.finishParsing(
-                    success: false,
-                    title: nil,
-                    message: error.localizedDescription
-                )
-                throw error
-            }
+            try await ingestUncached(url: url, modelContext: modelContext)
         }
         inFlight[key] = task
         defer { inFlight[key] = nil }
