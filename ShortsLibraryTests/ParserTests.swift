@@ -390,6 +390,55 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(page.images.first?.absoluteString, "https://ci.xiaohongshu.com/fileA")
     }
 
+    func testXiaohongshuOriginVideoKeyExtraction() {
+        let html = #"""
+        <script>{"note":{"noteDetailMap":{"n1":{"note":{"video":{"consumer":{"originVideoKey":"spectrum\u002F1040g35830vr3bg1860005o6qr60o57fr83a7isg"}}}}}}}}</script>
+        """#
+        let page = XiaohongshuParser().extractPageData(from: html)
+        XCTAssertEqual(
+            page.videos.first?.absoluteString,
+            "https://sns-video-bd.xhscdn.com/spectrum/1040g35830vr3bg1860005o6qr60o57fr83a7isg"
+        )
+        XCTAssertEqual(page.noWatermarkVideos.count, 1)
+    }
+
+    func testXiaohongshuNoWatermarkVideoPreferredOverOGVideo() {
+        let html = #"""
+        <html><head>
+        <meta name="og:video" content="https://sns-video-hw.xhscdn.com/stream/110/259/abc_259.mp4">
+        </head><body>
+        <script>{"note":{"noteDetailMap":{"n1":{"note":{"video":{"consumer":{"originVideoKey":"spectrum\u002F1040g35830vr3bg1860005o6qr60o57fr83a7isg"}}}}}}}}</script>
+        </body></html>
+        """#
+        let finalURL = URL(string: "https://www.xiaohongshu.com/explore/n1")!
+        let parser = XiaohongshuParser()
+        let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
+        let page = parser.extractPageData(from: html)
+        let parsed = ParsedMedia(
+            source: .xiaohongshu,
+            sourceId: "n1",
+            kind: .video,
+            title: "测试",
+            author: nil,
+            caption: nil,
+            pageURL: finalURL,
+            coverURL: nil,
+            images: [],
+            videos: parser.videoCandidates(metadata: metadata, page: page, html: html),
+            audioURL: nil,
+            needsAudioMux: false
+        )
+
+        XCTAssertEqual(
+            parsed.bestVideo?.url.absoluteString,
+            "https://sns-video-bd.xhscdn.com/spectrum/1040g35830vr3bg1860005o6qr60o57fr83a7isg"
+        )
+        XCTAssertTrue(parsed.bestVideo?.prefersNoWatermark == true)
+        XCTAssertTrue(parsed.fallbackVideos.contains {
+            $0.url.absoluteString.contains("sns-video-hw") && $0.isWatermarked
+        })
+    }
+
     func testKindResolution() {
         XCTAssertEqual(MediaKindResolver.resolve(videos: 1, images: 0, audios: 0), .video)
         XCTAssertEqual(MediaKindResolver.resolve(videos: 0, images: 1, audios: 0), .image)

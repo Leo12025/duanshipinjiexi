@@ -32,18 +32,7 @@ struct XiaohongshuParser: PlatformParser {
         } + page.assets
         var seenImage = Set<String>()
         assets = assets.filter { seenImage.insert($0.url.mediaDedupeKey).inserted }
-        var videoURLs = metadata.videoURLs + page.videos
-        videoURLs = unique(videoURLs)
-
-        let qualityHints = videoQualityHints(from: html)
-        let videos = videoURLs.map {
-            MediaQualityHeuristic.videoCandidate(
-                for: $0,
-                hint: qualityHints[$0]
-                    ?? qualityHints[baseURL(from: $0) ?? $0]
-                    ?? metadata.videoQualityHints[$0]
-            )
-        }
+        let videos = videoCandidates(metadata: metadata, page: page, html: html)
         let images = MediaQualityHeuristic.sortedImages(assets.map(\.url))
         let livePhotoVideos = assets.map(\.livePhotoVideo)
         let kind = MediaKindResolver.resolve(videos: videos.count, images: images.count, audios: 0)
@@ -79,9 +68,30 @@ struct XiaohongshuParser: PlatformParser {
         var desc: String?
         var assets: [ImageAsset] = []
         var videos: [URL] = []
+        var noWatermarkVideos: Set<URL> = []
 
         var images: [URL] { assets.map(\.url) }
         var livePhotoVideos: [URL?] { assets.map(\.livePhotoVideo) }
+    }
+
+    func videoCandidates(metadata: PageMetadata, page: PageData, html: String) -> [VideoCandidate] {
+        var videoURLs = metadata.videoURLs + page.videos
+        videoURLs = unique(videoURLs)
+        let noWatermarkKeys = Set(page.noWatermarkVideos.map(\.mediaDedupeKey))
+        let qualityHints = videoQualityHints(from: html)
+
+        return videoURLs.map { url in
+            let noWatermark = noWatermarkKeys.contains(url.mediaDedupeKey)
+            return MediaQualityHeuristic.videoCandidate(
+                for: url,
+                hint: qualityHints[url]
+                    ?? qualityHints[baseURL(from: url) ?? url]
+                    ?? metadata.videoQualityHints[url],
+                sourceField: noWatermark ? "originVideoKey" : "sns-video",
+                prefersNoWatermark: noWatermark,
+                isWatermarked: !noWatermark
+            )
+        }
     }
 
     func extractPageData(from html: String) -> PageData {
@@ -108,6 +118,16 @@ struct XiaohongshuParser: PlatformParser {
                       !result.assets.contains(where: { $0.url == original }) else { continue }
                 result.assets.append(ImageAsset(url: original, livePhotoVideo: nil))
             }
+        }
+
+        // originVideoKey 指向原始 CDN 文件（无水印），og:video 的 sns-video 地址是带水印的播放流。
+        // 优先把无水印地址放在候选列表最前面，并在标记中保留该信息供排序使用。
+        for key in ["originVideoKey", "origin_video_key"] {
+            let pattern = #""\#(key)"\s*:\s*"((?:[^"\\]|\\.)*)""#
+            guard let raw = firstCapture(pattern: pattern, in: html),
+                  let url = originVideoURL(key: raw) else { continue }
+            result.noWatermarkVideos.insert(url)
+            if !result.videos.contains(url) { result.videos.insert(url, at: 0) }
         }
 
         let videoPattern = #"content=["'](https?://sns-video-[^"']+)["']"#
@@ -308,6 +328,17 @@ struct XiaohongshuParser: PlatformParser {
         guard let url = URL(string: value),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return url
+    }
+
+    private func originVideoURL(key raw: String) -> URL? {
+        let value = decode(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !value.isEmpty else { return nil }
+        if value.hasPrefix("http://") || value.hasPrefix("https://") {
+            return URL(string: value)
+        }
+        return URL(string: "https://sns-video-bd.xhscdn.com/\(value)")
     }
 
     private func decode(_ raw: String) -> String {
