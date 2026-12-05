@@ -20,6 +20,28 @@ struct CreatorDetailView: View {
         allItems.filter { !$0.isTrashed && $0.creator?.id == creator.id }
     }
 
+    private var savedItemsSection: some View {
+        Section {
+            if items.isEmpty {
+                Text("还没有关联到本地内容")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(items) { item in
+                    CreatorItemRow(item: item) { unlink(item) }
+                }
+            }
+        } header: {
+            Text("本地保存（\(items.count)）")
+        }
+    }
+
+    private func unlink(_ item: LibraryItem) {
+        guard item.creator?.id == creator.id else { return }
+        CreatorRepository.unlink(item: item, from: creator, in: modelContext)
+        try? modelContext.save()
+        toast = "已取消与该创作者的关联，本地内容已保留"
+    }
+
     var body: some View {
         List {
             Section("资料") {
@@ -47,37 +69,7 @@ struct CreatorDetailView: View {
                 }
             }
 
-            Section("本地保存（\(items.count)）") {
-                if items.isEmpty {
-                    Text("还没有关联到本地内容")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(items) { item in
-                        HStack(spacing: 8) {
-                            NavigationLink(value: item) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.title)
-                                        .font(.subheadline)
-                                        .lineLimit(2)
-                                    Text("\(item.sourceEnum.displayName) · \(item.kindEnum.displayName)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Button {
-                                CreatorRepository.unlink(item: item, from: creator, in: modelContext)
-                                try? modelContext.save()
-                                toast = "已取消与该创作者的关联，本地内容已保留"
-                            } label: {
-                                Image(systemName: "link.badge.xmark")
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                            .accessibilityLabel("取消关联")
-                        }
-                    }
-                }
-            }
+            savedItemsSection
 
             Section("整理") {
                 Button("合并到其他创作者") { showingCreatorMerge = true }
@@ -203,6 +195,32 @@ struct CreatorDetailView: View {
             }
         } catch {
             toast = error.localizedDescription
+        }
+    }
+}
+
+private struct CreatorItemRow: View {
+    let item: LibraryItem
+    let onUnlink: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            NavigationLink(value: item) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(.subheadline)
+                        .lineLimit(2)
+                    Text("\(item.sourceEnum.displayName) · \(item.kindEnum.displayName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Button(action: onUnlink) {
+                Image(systemName: "link.badge.xmark")
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .accessibilityLabel("取消关联")
         }
     }
 }
