@@ -29,14 +29,18 @@ final class DownloadManager {
         var lastError: Error?
 
         for (index, candidate) in candidates.enumerated() {
+            // 每个候选 URL 使用独立分片，避免不同来源复用同一个 .part 导致数据损坏。
+            let partialURL = Self.partialURL(for: candidate, destination: destination)
             do {
                 try await downloadOnce(
                     from: candidate,
                     to: destination,
+                    partialURL: partialURL,
                     resumeFromPartial: resumeFromPartial,
                     taskID: taskID,
                     progress: progress
                 )
+                Self.cleanupPartials(for: destination)
                 return
             } catch let error as AppError where index < candidates.count - 1
                         && (index == 0 || Self.isFallbackWorthy(error)) {
@@ -52,6 +56,7 @@ final class DownloadManager {
     private func downloadOnce(
         from url: URL,
         to destination: URL,
+        partialURL: URL,
         resumeFromPartial: Bool,
         taskID: UUID,
         progress: (@Sendable (Double) -> Void)?
@@ -59,7 +64,6 @@ final class DownloadManager {
         let fm = FileManager.default
         try? fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        let partialURL = destination.appendingPathExtension("part")
         var offset: Int64 = 0
         if resumeFromPartial,
            let attributes = try? fm.attributesOfItem(atPath: partialURL.path),
@@ -111,6 +115,39 @@ final class DownloadManager {
             throw AppError.badStatus(result.1.statusCode)
         }
         progress?(1)
+    }
+
+    private static func partialBaseName(for destination: URL) -> String {
+        let name = destination.deletingPathExtension().lastPathComponent
+        let ext = destination.pathExtension
+        return ext.isEmpty ? name : "\(name).\(ext)"
+    }
+
+    private static func partialURL(for candidate: URL, destination: URL) -> URL {
+        let hash = stableHash(candidate.absoluteString)
+        return destination.deletingLastPathComponent()
+            .appendingPathComponent("\(partialBaseName(for: destination)).\(hash).part")
+    }
+
+    static func cleanupPartials(for destination: URL) {
+        let fm = FileManager.default
+        let directory = destination.deletingLastPathComponent()
+        let prefix = partialBaseName(for: destination) + "."
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".part") {
+            try? fm.removeItem(at: directory.appendingPathComponent(name))
+        }
+        try? fm.removeItem(at: destination.appendingPathExtension("part"))
+    }
+
+    private static func stableHash(_ value: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in value.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        let hex = String(hash, radix: 16)
+        return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
 
     private static func isFallbackWorthy(_ error: AppError) -> Bool {

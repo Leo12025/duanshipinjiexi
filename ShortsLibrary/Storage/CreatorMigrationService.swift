@@ -3,6 +3,16 @@ import SwiftData
 
 @MainActor
 enum CreatorMigrationService {
+    private static let explicitlyHandledSources: Set<String> = [
+        "unlinked",
+        "unlink",
+        "notlinked",
+        "skipped",
+        "skip",
+        "ignored",
+        "dismissed"
+    ]
+
     static func runIfNeeded(in context: ModelContext) {
         let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
         for account in accounts {
@@ -21,7 +31,8 @@ enum CreatorMigrationService {
         let predicate = #Predicate<LibraryItem> { item in
             !item.isTrashed && item.creator == nil && item.author != nil
         }
-        let items = (try? context.fetch(FetchDescriptor(predicate: predicate))) ?? []
+        let items = ((try? context.fetch(FetchDescriptor(predicate: predicate))) ?? [])
+            .filter { !isExplicitlyHandled($0) }
 
         for item in items {
             guard let author = item.author?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -38,5 +49,21 @@ enum CreatorMigrationService {
         }
 
         try? context.save()
+    }
+
+    private static func isExplicitlyHandled(_ item: LibraryItem) -> Bool {
+        guard let raw = item.authorMatchSource?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+            !raw.isEmpty else { return false }
+
+        if explicitlyHandledSources.contains(raw) { return true }
+        return raw.hasPrefix("manual")
+            || raw.hasPrefix("user")
+            || raw.hasPrefix("unlink")
+            || raw.hasPrefix("notlinked")
+            || raw.hasPrefix("skip")
+            || raw.hasPrefix("ignored")
+            || raw.hasPrefix("dismissed")
     }
 }

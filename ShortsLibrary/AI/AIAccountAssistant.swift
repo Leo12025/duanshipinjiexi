@@ -3,36 +3,29 @@ import SwiftData
 
 enum AIAccountAssistant {
     private static let systemPrompt = """
-    你是本地短视频资料库的账号整理助手。请判断用户给出的作者候选与本地创作者是否为同一人，并输出严格 JSON，不要输出 Markdown 或解释文字。
+    你是短视频资源库的账号整理助手。请判断用户给出的账号候选与本地创作者是否为同一人，并输出严格 JSON，不要输出 Markdown 或解释文字。
     格式：{"accounts":[{"platform":"douyin","platformUserId":"...","uniqueID":"","displayName":"...","remark":"","profileURL":"","confidence":92,"evidence":"简短理由"}]}
     只能使用 platform 枚举值：douyin、kuaishou、xiaohongshu、bilibili、wechatChannels。
-    无法确定时返回 accounts: []。不要编造不存在的 ID。confidence 为 0 到 100 的整数。
+    platformUserId 必须来自用户提供的本地平台账号 ID 列表，不得返回列表外的 ID。无法确定时返回 accounts: []。不要编造不存在的 ID。confidence 为 0 到 100 的整数。
     """
 
     static func suggest(
         candidate: AccountCandidate,
-        localCreators: [Creator]
+        localCreators: [Creator],
+        allowedUserIDs: Set<String>? = nil
     ) async throws -> [AccountCandidate] {
         guard AISettings.accountAssistEnabled else { throw AppError.aiUploadDisabled }
         let config = try AISettings.resolved()
-
-        var lines = [
-            "待判断作者：\(candidate.displayName)",
-            "平台：\(candidate.platform.rawValue)",
-            "ID：\(candidate.platformUserId)",
-            "唯一号：\(candidate.uniqueID ?? "无")",
-            "已有证据：\(candidate.reason)",
-            "本地创作者："
-        ]
-        for creator in localCreators.prefix(30) {
-            let names = ([creator.name] + creator.aliases).joined(separator: " / ")
-            lines.append("- \(names)｜备注：\(creator.note ?? "")")
-        }
-        if localCreators.isEmpty { lines.append("- 暂无本地创作者") }
+        let localAccounts = flattenedAccounts(from: localCreators)
+        let resolvedAllowedUserIDs = allowedUserIDs ?? Self.allowedUserIDs(from: localAccounts)
 
         let messages = [
             AIChatMessage(role: "system", content: [.text(Self.systemPrompt)]),
-            AIChatMessage(role: "user", content: [.text(lines.joined(separator: "\n"))])
+            AIChatMessage(role: "user", content: [.text(promptLines(
+                candidate: candidate,
+                localCreators: localCreators,
+                localAccounts: localAccounts
+            ).joined(separator: "\n"))])
         ]
         let raw = try await OpenAICompatibleClient.shared.chat(
             baseURL: config.baseURL,
@@ -41,12 +34,17 @@ enum AIAccountAssistant {
             messages: messages
         )
         let response = try parseResponse(raw)
-        return Self.sanitizedAccounts(from: response, candidate: candidate)
+        return Self.sanitizedAccounts(
+            from: response,
+            candidate: candidate,
+            allowedUserIDs: resolvedAllowedUserIDs
+        )
     }
 
     static func sanitizedAccounts(
         from response: AccountResponse,
-        candidate: AccountCandidate
+        candidate: AccountCandidate,
+        allowedUserIDs: Set<String>? = nil
     ) -> [AccountCandidate] {
         response.accounts.compactMap { item in
             guard let platform = MediaSource(rawValue: item.platform) else { return nil }
@@ -54,6 +52,7 @@ enum AIAccountAssistant {
             let displayName = Self.trimmed(item.displayName, limit: 80) ?? ""
             guard ProfileURLBuilder.isValidID(userID), !displayName.isEmpty else { return nil }
             if candidate.isNameOnly, userID == candidate.platformUserId { return nil }
+            if let allowedUserIDs, !allowedUserIDs.contains(userID) { return nil }
 
             if let urlString = Self.trimmed(item.profileURL, limit: 500),
                let url = URL(string: urlString),
@@ -64,8 +63,12 @@ enum AIAccountAssistant {
             let clamped = min(100, max(0, item.confidence))
             let sameID = !candidate.isNameOnly && userID == candidate.platformUserId
             let confidence = sameID ? min(95, max(90, clamped)) : clamped * 4 / 5
-            let uniqueID = Self.trimmed(item.uniqueID, limit: 80)
+            var uniqueID = Self.trimmed(item.uniqueID, limit: 80)
                 .flatMap { ProfileURLBuilder.isValidID($0) ? $0 : nil }
+            if let allowedUserIDs, let suggestedUniqueID = uniqueID,
+               !allowedUserIDs.contains(suggestedUniqueID) {
+                uniqueID = nil
+            }
 
             return AccountCandidate(
                 platform: platform,
@@ -94,7 +97,7 @@ enum AIAccountAssistant {
         名称：\(creator.name)
         现有备注：\(creator.note ?? "")
         别名：\(creator.aliases.joined(separator: " / "))
-        本地内容：
+        视频/图文：
         \(titles.isEmpty ? "- 暂无" : titles)
         """
         let messages = [
@@ -112,6 +115,55 @@ enum AIAccountAssistant {
             throw AppError.aiInvalidResponse
         }
         return response.remark.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func promptLines(
+        candidate: AccountCandidate,
+        localCreators: [Creator],
+        localAccounts: [FollowedAccount]
+    ) -> [String] {
+        var lines = [
+            "待判断作者：\(candidate.displayName)",
+            "平台：\(candidate.platform.rawValue)",
+            "ID：\(candidate.platformUserId)",
+            "唯一号：\(candidate.uniqueID ?? "无")",
+            "已有证据：\(candidate.reason)",
+            "本地创作者："
+        ]
+        for creator in localCreators.prefix(30) {
+            let names = ([creator.name] + creator.aliases).joined(separator: " / ")
+            lines.append("- \(names)｜备注：\(creator.note ?? "")")
+        }
+        if localCreators.isEmpty { lines.append("- 暂无本地创作者") }
+
+        lines.append("可引用的本地平台账号 ID（platformUserId 只能从此处选择）：")
+        for account in localAccounts.prefix(50) {
+            lines.append("- \(account.platformEnum.rawValue)｜\(account.platformUserId)｜\(account.displayName)")
+        }
+        if localAccounts.isEmpty { lines.append("- 暂无本地平台账号") }
+        return lines
+    }
+
+    private static func flattenedAccounts(from creators: [Creator]) -> [FollowedAccount] {
+        var seen = Set<UUID>()
+        var accounts: [FollowedAccount] = []
+        for creator in creators {
+            for account in creator.accounts where !seen.contains(account.id) {
+                seen.insert(account.id)
+                accounts.append(account)
+            }
+        }
+        return accounts
+    }
+
+    private static func allowedUserIDs(from accounts: [FollowedAccount]) -> Set<String> {
+        var ids = Set<String>()
+        for account in accounts {
+            if !account.platformUserId.isEmpty { ids.insert(account.platformUserId) }
+            if let secUserID = account.secUserId, !secUserID.isEmpty { ids.insert(secUserID) }
+            if let uniqueID = account.uniqueID, !uniqueID.isEmpty { ids.insert(uniqueID) }
+        }
+        return ids
     }
 
     private static func trimmed(_ value: String?, limit: Int) -> String? {

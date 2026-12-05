@@ -100,6 +100,7 @@ enum AccountLinkingService {
     static func autoLink(item: LibraryItem, parsed: ParsedMedia, in context: ModelContext) -> Bool {
         let candidates = candidates(from: parsed)
         for candidate in candidates where !candidate.isNameOnly {
+            guard !isSuppressed(candidate: candidate, in: context) else { continue }
             if let match = exactMatch(for: candidate, in: context) {
                 CreatorRepository.link(
                     item: item,
@@ -122,7 +123,21 @@ enum AccountLinkingService {
     ) -> (account: FollowedAccount, score: Int, source: String)? {
         guard !candidate.isNameOnly else { return nil }
         let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        let feedbacks = activeFeedbacks(in: context)
+
         for account in accounts where account.platform == candidate.platform.rawValue {
+            let matchedCandidate = platformCandidate(from: account, itemID: candidate.itemID)
+            let isBlocked = isSuppressed(
+                candidateKey: candidate.dedupeKey,
+                creatorID: account.creator?.id,
+                feedbacks: feedbacks
+            ) || isSuppressed(
+                candidateKey: matchedCandidate.dedupeKey,
+                creatorID: account.creator?.id,
+                feedbacks: feedbacks
+            )
+            guard !isBlocked else { continue }
+
             if account.platformUserId == candidate.platformUserId {
                 return (account, 100, "exactID")
             }
@@ -141,6 +156,7 @@ enum AccountLinkingService {
         in context: ModelContext
     ) async -> [AccountCandidate] {
         let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        let feedbacks = activeFeedbacks(in: context)
         let probe = FollowedAccount(
             platform: candidate.platform,
             platformUserId: candidate.platformUserId,
@@ -160,21 +176,29 @@ enum AccountLinkingService {
         }
 
         return accounts.compactMap { account in
-            guard !isSuppressed(candidate: candidate, creatorID: account.creator?.id, in: context) else { return nil }
+            let suggested = platformCandidate(
+                from: account,
+                itemID: candidate.itemID,
+                source: "localFuzzy"
+            )
+            let isBlocked = isSuppressed(
+                candidateKey: candidate.dedupeKey,
+                creatorID: account.creator?.id,
+                feedbacks: feedbacks
+            ) || isSuppressed(
+                candidateKey: suggested.dedupeKey,
+                creatorID: account.creator?.id,
+                feedbacks: feedbacks
+            )
+            guard !isBlocked else { return nil }
             guard let pair = FollowSimilarity.similarity(a: probe, b: account) else { return nil }
-            return AccountCandidate(
-                platform: account.platformEnum,
-                platformUserId: account.platformUserId,
-                secUserId: account.secUserId,
-                uniqueID: account.uniqueID,
-                displayName: account.displayName,
-                remark: account.remark,
-                profileURLString: account.profileURLString,
-                avatarURLString: account.avatarURLString,
+
+            return platformCandidate(
+                from: account,
+                itemID: candidate.itemID,
                 confidence: pair.score,
                 reason: "本地相似：\(pair.reason)",
-                source: "localFuzzy",
-                itemID: candidate.itemID
+                source: "localFuzzy"
             )
         }
         .sorted { $0.confidence > $1.confidence }
@@ -186,10 +210,11 @@ enum AccountLinkingService {
         creatorID: UUID? = nil,
         in context: ModelContext
     ) -> Bool {
-        let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
-        return feedbacks.contains { feedback in
-            feedback.isActive && feedback.candidateKey == candidate.dedupeKey
-        }
+        isSuppressed(
+            candidateKey: candidate.dedupeKey,
+            creatorID: creatorID,
+            feedbacks: activeFeedbacks(in: context)
+        )
     }
 
     static func enqueueNameCandidate(for item: LibraryItem, in context: ModelContext) {
@@ -200,7 +225,7 @@ enum AccountLinkingService {
             platformUserId: "name:\(normalized.isEmpty ? author : normalized)",
             displayName: author,
             confidence: 30,
-            reason: "来自本地内容的作者名称，未找到确定性账号 ID",
+            reason: "来自视频/图文的作者名称，未找到确定性账号 ID",
             source: "nameOnly",
             itemID: item.id
         )
@@ -305,11 +330,13 @@ enum AccountLinkingService {
 
     static func recordNotLinked(
         candidate: AccountCandidate,
+        creatorID: UUID? = nil,
         reason: String = "不是同一人",
         in context: ModelContext
     ) {
         let feedback = AccountLinkFeedback(
             candidateKey: candidate.dedupeKey,
+            creatorID: creatorID,
             reason: reason
         )
         context.insert(feedback)
@@ -346,11 +373,61 @@ enum AccountLinkingService {
         try? context.save()
     }
 
+    @discardableResult
+    static func clearAllFeedback(in context: ModelContext) -> Int {
+        let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
+        for feedback in feedbacks {
+            context.delete(feedback)
+        }
+        try? context.save()
+        return feedbacks.count
+    }
+
     static func purgeExpiredFeedback(in context: ModelContext) {
         let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
         for feedback in feedbacks where !feedback.isActive {
             context.delete(feedback)
         }
         try? context.save()
+    }
+
+    private static func activeFeedbacks(in context: ModelContext) -> [AccountLinkFeedback] {
+        let all = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
+        return all.filter { $0.isActive }
+    }
+
+    private static func isSuppressed(
+        candidateKey: String,
+        creatorID: UUID?,
+        feedbacks: [AccountLinkFeedback]
+    ) -> Bool {
+        feedbacks.contains { feedback in
+            if feedback.candidateKey == candidateKey { return true }
+            guard let creatorID, let feedbackCreatorID = feedback.creatorID else { return false }
+            return feedbackCreatorID == creatorID
+        }
+    }
+
+    private static func platformCandidate(
+        from account: FollowedAccount,
+        itemID: UUID?,
+        confidence: Int = 100,
+        reason: String = "",
+        source: String = "existing"
+    ) -> AccountCandidate {
+        AccountCandidate(
+            platform: account.platformEnum,
+            platformUserId: account.platformUserId,
+            secUserId: account.secUserId,
+            uniqueID: account.uniqueID,
+            displayName: account.displayName,
+            remark: account.remark,
+            profileURLString: account.profileURLString,
+            avatarURLString: account.avatarURLString,
+            confidence: confidence,
+            reason: reason,
+            source: source,
+            itemID: itemID
+        )
     }
 }

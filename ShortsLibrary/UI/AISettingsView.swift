@@ -68,7 +68,7 @@ struct AISettingsView: View {
                     Toggle("允许上传画面与文案", isOn: $allowUpload)
                     Toggle("下载完成后自动总结", isOn: $autoSummarize)
                         .disabled(!allowUpload)
-                    Toggle("允许账号识别辅助", isOn: $accountAssistEnabled)
+                    Toggle("允许账号候选识别辅助", isOn: $accountAssistEnabled)
                         .disabled(!allowUpload)
                     Stepper(value: $frameCount, in: 1...12) {
                         Text("关键帧数量：\(frameCount)")
@@ -91,7 +91,8 @@ struct AISettingsView: View {
                 } header: {
                     Text("解析设置")
                 } footer: {
-                    Text("开启上传后，标题、平台文案、封面和关键帧会发送到所选服务商；开启账号识别辅助时，还会发送创作者名称、别名、本地备注及解析出的账号 ID。API Key 仅保存在本机 Keychain，不会写入资料库备份。")
+                    Text("开启上传后，标题、平台文案、封面和关键帧会发送到所选服务商；开启账号候选识别辅助时，还会发送创作者名称、别名、本地备注及解析出的账号 ID。")
+                    Text("API Key 仅保存在本机 Keychain，不会写入创作者数据备份。")
                 }
 
                 Section {

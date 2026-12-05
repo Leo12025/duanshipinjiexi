@@ -4,15 +4,13 @@ import SwiftData
 @MainActor
 enum LibraryBackup {
     static func export(in context: ModelContext) throws -> URL {
-        let descriptor = FetchDescriptor<LibraryItem>(sortBy: [SortDescriptor(\.createdAt)])
-        let items = (try? context.fetch(descriptor)) ?? []
         let followAccounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
         let creators = (try? context.fetch(FetchDescriptor<Creator>())) ?? []
         let candidates = (try? context.fetch(FetchDescriptor<PendingAccountCandidate>())) ?? []
         let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
 
         let backup = LibraryBackupFile(
-            version: 2,
+            version: 3,
             exportedAt: Date(),
             creators: creators.map { creator in
                 LibraryBackupCreator(
@@ -22,7 +20,7 @@ enum LibraryBackup {
                     aliases: creator.aliases,
                     avatarPHash: creator.avatarPHash,
                     accountIDs: creator.accounts.map(\.id),
-                    itemIDs: creator.items.map(\.id),
+                    itemIDs: [],
                     createdAt: creator.createdAt,
                     updatedAt: creator.updatedAt
                 )
@@ -47,64 +45,7 @@ enum LibraryBackup {
                     createdAt: account.createdAt
                 )
             },
-            items: items.map { item in
-                LibraryBackupItem(
-                    id: item.id,
-                    source: item.source,
-                    sourceId: item.sourceId,
-                    kind: item.kind,
-                    title: item.title,
-                    author: item.author,
-                    caption: item.caption,
-                    pageURLString: item.pageURLString,
-                    createdAt: item.createdAt,
-                    updatedAt: item.updatedAt,
-                    isFavorite: item.isFavorite,
-                    isTrashed: item.isTrashed,
-                    trashedAt: item.trashedAt,
-                    duration: item.duration,
-                    resolution: item.resolution,
-                    byteSize: item.byteSize,
-                    sourceVideoURLString: item.sourceVideoURLString,
-                    sourceVideoFallbackURLStrings: item.sourceVideoFallbackURLStrings,
-                    sourceAudioURLString: item.sourceAudioURLString,
-                    sourceCoverURLString: item.sourceCoverURLString,
-                    sourceImageURLStrings: item.sourceImageURLStrings,
-                    sourceLivePhotoVideoURLStrings: item.sourceLivePhotoVideoURLStrings,
-                    downloadFailed: item.downloadFailed,
-                    lastDownloadError: item.lastDownloadError,
-                    needsAudioMux: item.needsAudioMux,
-                    aiSummary: item.aiSummary,
-                    aiHighlights: item.aiHighlights,
-                    aiTags: item.aiTags,
-                    aiContentType: item.aiContentType,
-                    aiTone: item.aiTone,
-                    aiTranscript: item.aiTranscript,
-                    aiProviderID: item.aiProviderID,
-                    aiModel: item.aiModel,
-                    aiStatus: item.aiStatus,
-                    aiError: item.aiError,
-                    aiUpdatedAt: item.aiUpdatedAt,
-                    creatorID: item.creator?.id,
-                    authorAccountID: item.authorAccountID,
-                    authorMatchConfidence: item.authorMatchConfidence,
-                    authorMatchSource: item.authorMatchSource,
-                    files: item.files.map { file in
-                        LibraryBackupMediaFile(
-                            relativePath: file.relativePath,
-                            role: file.role,
-                            mimeType: file.mimeType,
-                            width: file.width,
-                            height: file.height,
-                            orderIndex: file.orderIndex,
-                            isAnimated: file.isAnimated,
-                            isLongImageSplit: file.isLongImageSplit,
-                            segmentIndex: file.segmentIndex,
-                            segmentCount: file.segmentCount
-                        )
-                    }
-                )
-            },
+            items: nil,
             pendingCandidates: candidates.map {
                 LibraryBackupCandidate(
                     id: $0.id,
@@ -156,134 +97,43 @@ enum LibraryBackup {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let backup = try decoder.decode(LibraryBackupFile.self, from: data)
-        guard backup.version <= 2 else {
+        guard backup.version <= 3 else {
             throw AppError.fileSystem("不支持的备份版本 \(backup.version)")
         }
 
         var creatorsByID: [UUID: Creator] = [:]
+        var restoredCreators = 0
         for saved in backup.creators ?? [] {
             let savedID = saved.id
+            let savedAliases = saved.aliases ?? []
             let creator: Creator
             if let existing = (try? context.fetch(FetchDescriptor<Creator>(
                 predicate: #Predicate { $0.id == savedID }
             )))?.first {
                 creator = existing
+                if saved.updatedAt > existing.updatedAt {
+                    existing.name = saved.name
+                    existing.note = saved.note
+                    existing.aliases = savedAliases
+                    existing.avatarPHash = saved.avatarPHash
+                    existing.updatedAt = saved.updatedAt
+                } else {
+                    if existing.name.isEmpty { existing.name = saved.name }
+                    if existing.displayNote.isEmpty { existing.note = saved.note }
+                    if existing.aliases.isEmpty { existing.aliases = savedAliases }
+                    if existing.avatarPHash == nil { existing.avatarPHash = saved.avatarPHash }
+                }
             } else {
                 creator = Creator(name: saved.name, note: saved.note)
                 creator.id = saved.id
+                creator.aliases = savedAliases
+                creator.avatarPHash = saved.avatarPHash
+                creator.createdAt = saved.createdAt
+                creator.updatedAt = saved.updatedAt
                 context.insert(creator)
             }
-            creator.name = saved.name
-            creator.note = saved.note
-            creator.aliases = saved.aliases
-            creator.avatarPHash = saved.avatarPHash
-            creator.createdAt = saved.createdAt
-            creator.updatedAt = saved.updatedAt
             creatorsByID[saved.id] = creator
-        }
-        var restoredCreators = creatorsByID.count
-
-        let allItems = (try? context.fetch(FetchDescriptor<LibraryItem>())) ?? []
-        var existingByKey: [String: LibraryItem] = [:]
-        for item in allItems {
-            existingByKey[key(source: item.source, sourceId: item.sourceId)] = item
-        }
-
-        var seenItemKeys: Set<String> = []
-        var restoredItems = 0
-        for saved in backup.items {
-            let itemKey = key(source: saved.source, sourceId: saved.sourceId)
-            guard seenItemKeys.insert(itemKey).inserted,
-                  let source = MediaSource(rawValue: saved.source),
-                  let kind = MediaKind(rawValue: saved.kind) else { continue }
-
-            if let existing = existingByKey[itemKey], existing.updatedAt > saved.updatedAt { continue }
-
-            let item: LibraryItem
-            if let existing = existingByKey[itemKey] {
-                item = existing
-            } else {
-                item = LibraryItem(
-                    source: source,
-                    sourceId: saved.sourceId,
-                    kind: kind,
-                    title: saved.title,
-                    author: saved.author,
-                    caption: saved.caption,
-                    pageURL: URL(string: saved.pageURLString) ?? URL(string: "about:blank")!
-                )
-                item.id = saved.id
-                context.insert(item)
-            }
-
-            item.kind = kind.rawValue
-            item.title = saved.title
-            item.author = saved.author
-            item.caption = saved.caption
-            item.pageURLString = saved.pageURLString
-            item.createdAt = saved.createdAt
-            item.updatedAt = saved.updatedAt
-            item.isFavorite = saved.isFavorite
-            item.isTrashed = saved.isTrashed
-            item.trashedAt = saved.trashedAt
-            item.duration = saved.duration
-            item.resolution = saved.resolution
-            item.byteSize = saved.byteSize
-            item.sourceVideoURLString = saved.sourceVideoURLString
-            item.sourceVideoFallbackURLStrings = saved.sourceVideoFallbackURLStrings ?? []
-            item.sourceAudioURLString = saved.sourceAudioURLString
-            item.sourceCoverURLString = saved.sourceCoverURLString
-            item.sourceImageURLStrings = saved.sourceImageURLStrings
-            item.sourceLivePhotoVideoURLStrings = saved.sourceLivePhotoVideoURLStrings ?? []
-            item.downloadFailed = saved.downloadFailed
-            item.lastDownloadError = saved.lastDownloadError
-            item.needsAudioMux = saved.needsAudioMux ?? false
-            item.aiSummary = saved.aiSummary ?? ""
-            item.aiHighlights = saved.aiHighlights ?? []
-            item.aiTags = saved.aiTags ?? []
-            item.aiContentType = saved.aiContentType
-            item.aiTone = saved.aiTone
-            item.aiTranscript = saved.aiTranscript
-            item.aiProviderID = saved.aiProviderID
-            item.aiModel = saved.aiModel
-            item.aiStatus = saved.aiStatus ?? "idle"
-            item.aiError = saved.aiError
-            item.aiUpdatedAt = saved.aiUpdatedAt
-            item.authorAccountID = saved.authorAccountID
-            item.authorMatchConfidence = saved.authorMatchConfidence
-            item.authorMatchSource = saved.authorMatchSource
-            item.creator = saved.creatorID.flatMap { creatorsByID[$0] }
-
-            for file in item.files { context.delete(file) }
-            item.files = []
-
-            var hasMissingFile = false
-            for savedFile in saved.files {
-                guard isValidRelativePath(savedFile.relativePath),
-                      let role = FileRole(rawValue: savedFile.role) else {
-                    hasMissingFile = true
-                    continue
-                }
-                let file = MediaFile(
-                    relativePath: savedFile.relativePath,
-                    role: role,
-                    mimeType: savedFile.mimeType,
-                    width: savedFile.width,
-                    height: savedFile.height,
-                    orderIndex: savedFile.orderIndex,
-                    isAnimated: savedFile.isAnimated ?? false,
-                    isLongImageSplit: savedFile.isLongImageSplit ?? false,
-                    segmentIndex: savedFile.segmentIndex,
-                    segmentCount: savedFile.segmentCount
-                )
-                item.files.append(file)
-                context.insert(file)
-                if !file.existsOnDisk { hasMissingFile = true }
-            }
-            if hasMissingFile { item.downloadFailed = true }
-
-            existingByKey[itemKey] = item
-            restoredItems += 1
+            restoredCreators += 1
         }
 
         var restoredAccounts = 0
@@ -300,10 +150,17 @@ enum LibraryBackup {
                   let platform = MediaSource(rawValue: saved.platform),
                   let source = FollowSource(rawValue: saved.source) else { continue }
 
+            let savedProfileURL = nonEmpty(saved.profileURLString)
+                ?? ProfileURLBuilder.canonicalURL(
+                    for: platform,
+                    userID: saved.platformUserId,
+                    uniqueID: saved.uniqueID
+                )?.absoluteString
             let account: FollowedAccount
+            let savedIsNewer: Bool
             if let existing = accountsByKey[accountKey] {
-                if existing.syncedAt > saved.syncedAt { continue }
                 account = existing
+                savedIsNewer = saved.syncedAt > existing.syncedAt
             } else {
                 account = FollowedAccount(
                     platform: platform,
@@ -313,42 +170,60 @@ enum LibraryBackup {
                     remark: saved.remark,
                     groupName: saved.groupName,
                     avatarURLString: saved.avatarURLString,
-                    profileURLString: saved.profileURLString,
+                    profileURLString: savedProfileURL,
                     uniqueID: saved.uniqueID,
                     lastCheckedAt: saved.lastCheckedAt,
                     source: source
                 )
                 account.id = saved.id
+                account.createdAt = saved.createdAt
+                account.syncedAt = saved.syncedAt
                 context.insert(account)
+                savedIsNewer = true
             }
-            account.secUserId = saved.secUserId
-            account.displayName = saved.displayName
-            account.remark = saved.remark
-            account.groupName = saved.groupName
-            account.avatarURLString = saved.avatarURLString
-            account.avatarPHash = saved.avatarPHash
-            account.profileURLString = saved.profileURLString ?? ProfileURLBuilder.canonicalURL(
-                for: platform,
-                userID: saved.platformUserId,
-                uniqueID: saved.uniqueID
-            )?.absoluteString
-            account.uniqueID = saved.uniqueID
-            account.lastCheckedAt = saved.lastCheckedAt
-            account.syncedAt = saved.syncedAt
-            account.createdAt = saved.createdAt
-            account.creator = saved.creatorID.flatMap { creatorsByID[$0] }
+
+            if savedIsNewer {
+                account.displayName = saved.displayName
+                account.remark = saved.remark
+                account.groupName = saved.groupName
+                account.syncedAt = saved.syncedAt
+                account.lastCheckedAt = saved.lastCheckedAt
+            } else {
+                if account.displayName.isEmpty { account.displayName = saved.displayName }
+                if nonEmpty(account.remark) == nil { account.remark = saved.remark }
+                if nonEmpty(account.groupName) == nil { account.groupName = saved.groupName }
+                if account.lastCheckedAt == nil { account.lastCheckedAt = saved.lastCheckedAt }
+            }
+
+            if let value = nonEmpty(saved.secUserId),
+               savedIsNewer || nonEmpty(account.secUserId) == nil {
+                account.secUserId = value
+            }
+            if let value = nonEmpty(saved.uniqueID),
+               savedIsNewer || nonEmpty(account.uniqueID) == nil {
+                account.uniqueID = value
+            }
+            if let value = nonEmpty(saved.avatarURLString),
+               savedIsNewer || nonEmpty(account.avatarURLString) == nil {
+                account.avatarURLString = value
+            }
+            if let value = savedProfileURL,
+               savedIsNewer || nonEmpty(account.profileURLString) == nil {
+                account.profileURLString = value
+            }
+            if let value = nonEmpty(saved.avatarPHash),
+               savedIsNewer || nonEmpty(account.avatarPHash) == nil {
+                account.avatarPHash = value
+            }
+
+            if let creatorID = saved.creatorID,
+               let creator = creatorsByID[creatorID] ?? (try? context.fetch(FetchDescriptor<Creator>(
+                   predicate: #Predicate { $0.id == creatorID }
+               )))?.first {
+                account.creator = creator
+            }
             accountsByKey[accountKey] = account
             restoredAccounts += 1
-        }
-
-        if (backup.creators ?? []).isEmpty {
-            for account in accountsByKey.values where account.creator == nil {
-                let creator = Creator(name: account.displayName, note: account.remark)
-                context.insert(creator)
-                creator.accounts.append(account)
-                creatorsByID[creator.id] = creator
-                restoredCreators += 1
-            }
         }
 
         var restoredCandidates = 0
@@ -402,17 +277,14 @@ enum LibraryBackup {
         }
 
         try context.save()
-        return restoredItems + restoredAccounts + restoredCreators + restoredCandidates + restoredFeedbacks
+        return restoredCreators + restoredAccounts + restoredCandidates + restoredFeedbacks
     }
 
-    private static func isValidRelativePath(_ path: String) -> Bool {
-        guard !path.isEmpty,
-              !path.hasPrefix("/"),
-              !path.contains(".."),
-              !path.contains("\\") else { return false }
-        let root = AppPaths.root.standardizedFileURL.path
-        let resolved = AppPaths.root.appendingPathComponent(path).standardizedFileURL.path
-        return resolved.hasPrefix(root + "/")
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return value
     }
 
     private static func key(source: String, sourceId: String) -> String {
@@ -425,19 +297,72 @@ private struct LibraryBackupFile: Codable {
     let exportedAt: Date
     let creators: [LibraryBackupCreator]?
     let accounts: [LibraryBackupAccount]?
-    let items: [LibraryBackupItem]
+    let items: [LibraryBackupItem]?
     let pendingCandidates: [LibraryBackupCandidate]?
     let feedbacks: [LibraryBackupFeedback]?
+
+    private enum CodingKeys: String, CodingKey {
+        case version
+        case exportedAt
+        case creators
+        case accounts
+        case items
+        case pendingCandidates
+        case feedbacks
+    }
+
+    init(
+        version: Int,
+        exportedAt: Date,
+        creators: [LibraryBackupCreator]?,
+        accounts: [LibraryBackupAccount]?,
+        items: [LibraryBackupItem]? = nil,
+        pendingCandidates: [LibraryBackupCandidate]?,
+        feedbacks: [LibraryBackupFeedback]?
+    ) {
+        self.version = version
+        self.exportedAt = exportedAt
+        self.creators = creators
+        self.accounts = accounts
+        self.items = items
+        self.pendingCandidates = pendingCandidates
+        self.feedbacks = feedbacks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        exportedAt = try container.decode(Date.self, forKey: .exportedAt)
+        creators = try container.decodeIfPresent([LibraryBackupCreator].self, forKey: .creators)
+        accounts = try container.decodeIfPresent([LibraryBackupAccount].self, forKey: .accounts)
+        items = try container.decodeIfPresent([LibraryBackupItem].self, forKey: .items)
+        pendingCandidates = try container.decodeIfPresent(
+            [LibraryBackupCandidate].self,
+            forKey: .pendingCandidates
+        )
+        feedbacks = try container.decodeIfPresent([LibraryBackupFeedback].self, forKey: .feedbacks)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(exportedAt, forKey: .exportedAt)
+        try container.encodeIfPresent(creators, forKey: .creators)
+        try container.encodeIfPresent(accounts, forKey: .accounts)
+        try container.encodeIfPresent(items, forKey: .items)
+        try container.encodeIfPresent(pendingCandidates, forKey: .pendingCandidates)
+        try container.encodeIfPresent(feedbacks, forKey: .feedbacks)
+    }
 }
 
 private struct LibraryBackupCreator: Codable {
     let id: UUID
     let name: String
     let note: String?
-    let aliases: [String]
+    let aliases: [String]?
     let avatarPHash: String?
-    let accountIDs: [UUID]
-    let itemIDs: [UUID]
+    let accountIDs: [UUID]?
+    let itemIDs: [UUID]?
     let createdAt: Date
     let updatedAt: Date
 }

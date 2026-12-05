@@ -78,13 +78,22 @@ struct LibraryListView: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             result = result.filter { item in
-                [item.title, item.author ?? "", item.caption ?? ""]
-                    .joined(separator: " ")
-                    .localizedCaseInsensitiveContains(query)
+                Self.searchableText(for: item).localizedCaseInsensitiveContains(query)
             }
         }
 
         return result
+    }
+
+    private static func searchableText(for item: LibraryItem) -> String {
+        [
+            item.title,
+            item.author ?? "",
+            item.caption ?? "",
+            item.creator?.name ?? "",
+            item.aiTags.joined(separator: " "),
+            item.aiSummary
+        ].joined(separator: " ")
     }
 
     private func sortItems(_ items: [LibraryItem]) -> [LibraryItem] {
@@ -160,7 +169,7 @@ struct LibraryListView: View {
                     if filteredItems.isEmpty {
                         EmptyStateView(
                             systemImage: filter == .trash ? "trash" : "photo.stack",
-                            title: filter == .trash ? "回收站是空的" : "没有匹配的内容",
+                            title: filter == .trash ? "最近删除是空的" : "没有匹配的内容",
                             message: filter == .trash
                                 ? "删除的内容会在这里保留 30 天。"
                                 : "试试切换筛选条件，或添加一条新链接。",
@@ -205,7 +214,7 @@ struct LibraryListView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("资源库")
-            .searchable(text: $searchText, prompt: "搜索标题、作者、文案")
+            .searchable(text: $searchText, prompt: "搜索标题、创作者、AI 标签/摘要")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

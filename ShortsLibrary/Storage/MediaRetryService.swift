@@ -60,7 +60,11 @@ enum MediaRetryService {
 
         if item.kindEnum == .video,
            item.videoFile?.existsOnDisk != true {
-            let candidates = Self.videoCandidates(for: item)
+            let allCandidates = Self.videoCandidates(for: item)
+            let candidates = allCandidates.filter { !Self.isHLS($0) }
+            if allCandidates.count != candidates.count {
+                markFailure("暂不支持 HLS 视频，仅保留元数据")
+            }
             if !candidates.isEmpty {
                 let relative = AppPaths.relativePath(source: item.source, sourceId: item.sourceId, filename: "video.mp4")
                 let destination = AppPaths.root.appendingPathComponent(relative)
@@ -203,6 +207,11 @@ enum MediaRetryService {
         return URL.dedupeMedia(strings.compactMap(URL.init(string:)))
     }
 
+    private static func isHLS(_ url: URL) -> Bool {
+        let value = url.absoluteString.lowercased()
+        return value.contains(".m3u8") || url.pathExtension.lowercased() == "m3u8"
+    }
+
     private static func enqueueVideo(
         candidates: [URL],
         index: Int = 0,
@@ -327,8 +336,13 @@ enum MediaRetryService {
         in context: ModelContext,
         failures: inout [String]
     ) async {
-        let candidates = videoCandidates(for: item)
-        guard !candidates.isEmpty, item.videoFile?.existsOnDisk != true else { return }
+        guard item.videoFile?.existsOnDisk != true else { return }
+        let allCandidates = videoCandidates(for: item)
+        let candidates = allCandidates.filter { !Self.isHLS($0) }
+        if allCandidates.count != candidates.count {
+            failures.append("暂不支持 HLS 视频，仅保留元数据")
+        }
+        guard !candidates.isEmpty else { return }
 
         let relative = AppPaths.relativePath(
             source: item.source,

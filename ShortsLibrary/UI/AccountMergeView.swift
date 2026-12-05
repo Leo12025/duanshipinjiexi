@@ -49,7 +49,7 @@ struct AccountMergeView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .navigationTitle("合并到已有用户")
+            .navigationTitle("合并到已有创作者")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "搜索创作者")
             .toolbar {

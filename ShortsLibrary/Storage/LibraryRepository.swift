@@ -36,8 +36,7 @@ final class LibraryRepository {
             in: context,
             includeTrashed: true
         ) {
-            existing.isTrashed = false
-            existing.trashedAt = nil
+            // 最近删除条目保持原状态，需用户手动恢复。
             existing.kind = parsed.kind.rawValue
             existing.title = parsed.title
             existing.author = parsed.author

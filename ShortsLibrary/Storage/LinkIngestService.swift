@@ -27,7 +27,7 @@ enum IngestOutcome {
         case .created:
             return "解析成功，任务已进入下载队列"
         case .existing(let item, _):
-            return "「\(item.title)」已在资料库，元数据已更新"
+            return "「\(item.title)」已在资源库，元数据已更新"
         }
     }
 }

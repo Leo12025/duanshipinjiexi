@@ -119,13 +119,15 @@ struct RootView: View {
             await NotificationService.shared.requestAuthorization()
             await login.refresh()
             checkClipboard()
-            checkPendingShare()
+            await checkPendingShare()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await login.refresh() }
-                checkClipboard()
-                checkPendingShare()
+                Task {
+                    await login.refresh()
+                    checkClipboard()
+                    await checkPendingShare()
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openPlatformLogin)) { output in
@@ -159,13 +161,32 @@ struct RootView: View {
         }
     }
 
-    private func checkPendingShare() {
-        guard let text = SharedLinkStore.consume(),
-              let url = LinkExtractor.firstURL(in: text),
-              ParserRegistry.parser(for: url) != nil else { return }
-        lastPromptedLink = url.absoluteString
-        selectedTab = 0
-        Task { await ingestDirectly(url: url) }
+    private func checkPendingShare() async {
+        let pending = SharedLinkStore.consumeAll()
+        guard !pending.isEmpty else { return }
+
+        var failures: [String] = []
+        for text in pending {
+            guard let url = LinkExtractor.firstURL(in: text) else {
+                failures.append("无法识别分享的链接：\(Self.preview(text))")
+                continue
+            }
+            guard ParserRegistry.parser(for: url) != nil else {
+                failures.append("暂不支持的链接：\(url.absoluteString)")
+                continue
+            }
+            lastPromptedLink = url.absoluteString
+            selectedTab = 0
+            await ingestDirectly(url: url)
+        }
+        if !failures.isEmpty {
+            alertMessage = failures.joined(separator: "\n")
+        }
+    }
+
+    private static func preview(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > 60 ? String(trimmed.prefix(60)) + "…" : trimmed
     }
 
     private func checkClipboard() {

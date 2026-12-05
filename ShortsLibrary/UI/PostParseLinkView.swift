@@ -12,10 +12,17 @@ struct PostParseLinkView: View {
     @State private var mergeCandidate: AccountCandidate?
     @State private var showingMerge = false
     @State private var aiResults: [AccountCandidate] = []
-    @State private var localSuggestions: [AccountCandidate] = []
+    @State private var localSuggestions: [LocalSuggestion] = []
     @State private var aiMessage: String?
     @State private var isThinking = false
     @State private var toast: String?
+
+    private struct LocalSuggestion: Identifiable {
+        let candidate: AccountCandidate
+        let creatorID: UUID?
+
+        var id: UUID { candidate.id }
+    }
 
     init(candidateIDs: [UUID], itemID: UUID? = nil) {
         self.candidateIDs = candidateIDs
@@ -25,79 +32,15 @@ struct PostParseLinkView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    if candidates.isEmpty {
-                        Text("没有待关联的账号候选")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(candidates) { pending in
-                        candidateRow(AccountCandidate(pending))
-                    }
-                } header: {
-                    Text("作者候选")
-                } footer: {
-                    Text("精确 ID 命中会自动关联；这里只处理名称或头像相似等需要确认的候选。")
-                }
-
+                candidatesSection
                 if !localSuggestions.isEmpty {
-                    Section {
-                        ForEach(localSuggestions) { candidate in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(candidate.displayName)
-                                    .font(.subheadline.weight(.semibold))
-                                Text("\(candidate.platform.displayName) · \(candidate.platformUserId)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(candidate.reason)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                HStack(spacing: 8) {
-                                    Button("关联到此账号") { link(candidate) }
-                                        .buttonStyle(.borderedProminent)
-                                        .font(.caption)
-                                    Button("不是同一人") {
-                                        AccountLinkingService.recordNotLinked(candidate: candidate, in: modelContext)
-                                        localSuggestions.removeAll { $0.dedupeKey == candidate.dedupeKey }
-                                    }
-                                    .font(.caption)
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("本地相似账号")
-                    } footer: {
-                        Text("按昵称、头像和备注在本地账号中查找，置信度达到 70% 才会列出；不会自动关联。")
-                    }
+                    localSuggestionsSection
                 }
-
                 if !aiResults.isEmpty {
-                    Section("AI 建议") {
-                        ForEach(aiResults) { candidate in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(candidate.displayName)
-                                    Spacer()
-                                    Text("\(candidate.confidence)%")
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                }
-                                Text(candidate.reason)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Button("使用此建议关联") { use(candidate) }
-                                    .buttonStyle(.bordered)
-                                    .font(.caption)
-                            }
-                        }
-                    }
+                    aiSuggestionsSection
                 }
-
-                if let aiMessage {
-                    Section {
-                        Text(aiMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                if aiMessage != nil {
+                    aiMessageSection
                 }
             }
             .navigationTitle("关联创作者")
@@ -108,17 +51,9 @@ struct PostParseLinkView: View {
                 }
             }
             .sheet(isPresented: $showingMerge) {
-                if let mergeCandidate {
-                    AccountMergeView { creator in
-                        merge(mergeCandidate, into: creator)
-                        showingMerge = false
-                    }
-                }
+                mergeSheet
             }
-            .alert("提示", isPresented: Binding(
-                get: { toast != nil },
-                set: { if !$0 { toast = nil } }
-            )) {
+            .alert("提示", isPresented: toastBinding) {
                 Button("好的", role: .cancel) {}
             } message: {
                 Text(toast ?? "")
@@ -130,64 +65,127 @@ struct PostParseLinkView: View {
         }
     }
 
-    @ViewBuilder
-    private func candidateRow(_ candidate: AccountCandidate) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(candidate.displayName)
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Text("\(candidate.confidence)%")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+    private var candidatesSection: some View {
+        Section {
+            if candidates.isEmpty {
+                Text("没有待关联的账号候选")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(candidates) { pending in
+                    candidateRow(AccountCandidate(pending))
+                }
             }
-            Text("\(candidate.platform.displayName) · \(candidate.platformUserId)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(candidate.reason)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        } header: {
+            Text("账号候选")
+        } footer: {
+            Text("精确 ID 命中会自动关联；这里只处理名称或头像相似等需要确认的候选。")
+        }
+    }
 
-            HStack(spacing: 8) {
-                if candidate.isNameOnly {
-                    Button("合并到已有用户") {
-                        mergeCandidate = candidate
-                        showingMerge = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .font(.caption)
-                } else {
-                    Button("关联") { link(candidate) }
-                        .buttonStyle(.borderedProminent)
-                        .font(.caption)
-                    Button("合并到已有用户") {
-                        mergeCandidate = candidate
-                        showingMerge = true
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.caption)
-                }
-                Button("AI 判断") {
-                    Task { await askAI(for: candidate) }
-                }
-                .buttonStyle(.bordered)
-                .font(.caption)
-                .disabled(isThinking || !AISettings.accountAssistEnabled || !AISettings.allowUpload)
+    private var localSuggestionsSection: some View {
+        Section {
+            ForEach(localSuggestions) { suggestion in
+                localSuggestionRow(suggestion)
             }
-            HStack(spacing: 8) {
-                Button("不是同一人") {
-                    AccountLinkingService.recordNotLinked(candidate: candidate, in: modelContext)
-                    reload()
-                }
-                .font(.caption)
-                Button("跳过") {
-                    AccountLinkingService.skip(candidate: candidate, in: modelContext)
-                    reload()
-                }
-                .font(.caption)
+        } header: {
+            Text("本地相似账号")
+        } footer: {
+            Text("按昵称、头像和备注在本地账号中查找，置信度达到 70% 才会列出；不会自动关联。")
+        }
+    }
+
+    private var aiSuggestionsSection: some View {
+        Section("AI 建议") {
+            ForEach(aiResults) { candidate in
+                aiSuggestionRow(candidate)
             }
         }
-        .padding(.vertical, 4)
+    }
+
+    private var aiMessageSection: some View {
+        Section {
+            Text(aiMessage ?? "")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var mergeSheet: some View {
+        if let mergeCandidate {
+            AccountMergeView { creator in
+                merge(mergeCandidate, into: creator)
+                showingMerge = false
+            }
+        }
+    }
+
+    private var toastBinding: Binding<Bool> {
+        Binding(
+            get: { toast != nil },
+            set: { if !$0 { toast = nil } }
+        )
+    }
+
+    private var isAIDisabled: Bool {
+        isThinking || !AISettings.accountAssistEnabled || !AISettings.allowUpload
+    }
+
+    @ViewBuilder
+    private func candidateRow(_ candidate: AccountCandidate) -> some View {
+        CandidateRow(
+            candidate: candidate,
+            onLink: { link(candidate) },
+            onMerge: { presentMerge(candidate) },
+            onAskAI: { startAI(for: candidate) },
+            onNotLinked: { rejectCandidate(candidate) },
+            onSkip: { skipCandidate(candidate) },
+            isAIDisabled: isAIDisabled
+        )
+    }
+
+    @ViewBuilder
+    private func localSuggestionRow(_ suggestion: LocalSuggestion) -> some View {
+        LocalSuggestionRow(
+            candidate: suggestion.candidate,
+            onLink: { link(suggestion.candidate) },
+            onNotLinked: { rejectLocalSuggestion(suggestion) }
+        )
+    }
+
+    @ViewBuilder
+    private func aiSuggestionRow(_ candidate: AccountCandidate) -> some View {
+        AISuggestionRow(candidate: candidate) {
+            use(candidate)
+        }
+    }
+
+    private func presentMerge(_ candidate: AccountCandidate) {
+        mergeCandidate = candidate
+        showingMerge = true
+    }
+
+    private func startAI(for candidate: AccountCandidate) {
+        Task { await askAI(for: candidate) }
+    }
+
+    private func rejectCandidate(_ candidate: AccountCandidate) {
+        AccountLinkingService.recordNotLinked(candidate: candidate, in: modelContext)
+        reload()
+    }
+
+    private func rejectLocalSuggestion(_ suggestion: LocalSuggestion) {
+        AccountLinkingService.recordNotLinked(
+            candidate: suggestion.candidate,
+            creatorID: suggestion.creatorID,
+            in: modelContext
+        )
+        localSuggestions.removeAll { $0.id == suggestion.id }
+    }
+
+    private func skipCandidate(_ candidate: AccountCandidate) {
+        AccountLinkingService.skip(candidate: candidate, in: modelContext)
+        reload()
     }
 
     private func reload() {
@@ -203,19 +201,21 @@ struct PostParseLinkView: View {
     }
 
     private func loadLocalSuggestions() async {
-        var best: [String: AccountCandidate] = [:]
+        var best: [String: LocalSuggestion] = [:]
         for pending in candidates {
             let results = await AccountLinkingService.suggestions(
                 for: AccountCandidate(pending),
                 in: modelContext
             )
             for result in results {
-                let key = result.dedupeKey
-                if let existing = best[key], existing.confidence >= result.confidence { continue }
-                best[key] = result
+                if let existing = best[result.dedupeKey], existing.candidate.confidence >= result.confidence {
+                    continue
+                }
+                let creatorID = CreatorRepository.findAccount(for: result, in: modelContext)?.creator?.id
+                best[result.dedupeKey] = LocalSuggestion(candidate: result, creatorID: creatorID)
             }
         }
-        localSuggestions = best.values.sorted { $0.confidence > $1.confidence }
+        localSuggestions = best.values.sorted { $0.candidate.confidence > $1.candidate.confidence }
     }
 
     private func item(for candidate: AccountCandidate) -> LibraryItem? {
@@ -230,7 +230,7 @@ struct PostParseLinkView: View {
             return
         }
         guard AccountLinkingService.link(candidate: candidate, to: item, in: modelContext) != nil else {
-            toast = "仅凭名称不能新建平台账号，请合并到已有用户"
+            toast = "仅凭名称不能新建平台账号，请合并到已有创作者"
             return
         }
         reload()
@@ -257,11 +257,142 @@ struct PostParseLinkView: View {
         defer { isThinking = false }
         do {
             let creators = (try? modelContext.fetch(FetchDescriptor<Creator>())) ?? []
-            let results = try await AIAccountAssistant.suggest(candidate: candidate, localCreators: creators)
+            let results = try await AIAccountAssistant.suggest(
+                candidate: candidate,
+                localCreators: creators,
+                allowedUserIDs: allowedUserIDsForAI()
+            )
             aiResults = results
             if results.isEmpty { aiMessage = "AI 没有找到更可靠的匹配，请手动选择。" }
         } catch {
             aiMessage = error.localizedDescription
+        }
+    }
+
+    private func allowedUserIDsForAI() -> Set<String> {
+        let accounts = (try? modelContext.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        var ids = Set<String>()
+        for account in accounts {
+            if !account.platformUserId.isEmpty { ids.insert(account.platformUserId) }
+            if let secUserID = account.secUserId, !secUserID.isEmpty { ids.insert(secUserID) }
+            if let uniqueID = account.uniqueID, !uniqueID.isEmpty { ids.insert(uniqueID) }
+        }
+        return ids
+    }
+}
+
+private struct CandidateRow: View {
+    let candidate: AccountCandidate
+    let onLink: () -> Void
+    let onMerge: () -> Void
+    let onAskAI: () -> Void
+    let onNotLinked: () -> Void
+    let onSkip: () -> Void
+    let isAIDisabled: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header
+            Text("\(candidate.platform.displayName) · \(candidate.platformUserId)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(candidate.reason)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            actions
+            secondaryActions
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var header: some View {
+        HStack {
+            Text(candidate.displayName)
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Text("\(candidate.confidence)%")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        HStack(spacing: 8) {
+            if candidate.isNameOnly {
+                Button("合并到已有创作者", action: onMerge)
+                    .buttonStyle(.borderedProminent)
+                    .font(.caption)
+            } else {
+                Button("关联到该平台账号", action: onLink)
+                    .buttonStyle(.borderedProminent)
+                    .font(.caption)
+                Button("合并到已有创作者", action: onMerge)
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+            }
+            Button("AI 判断", action: onAskAI)
+                .buttonStyle(.bordered)
+                .font(.caption)
+                .disabled(isAIDisabled)
+        }
+    }
+
+    private var secondaryActions: some View {
+        HStack(spacing: 8) {
+            Button("不是同一人", action: onNotLinked)
+                .font(.caption)
+            Button("跳过，以后再说", action: onSkip)
+                .font(.caption)
+        }
+    }
+}
+
+private struct LocalSuggestionRow: View {
+    let candidate: AccountCandidate
+    let onLink: () -> Void
+    let onNotLinked: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(candidate.displayName)
+                .font(.subheadline.weight(.semibold))
+            Text("\(candidate.platform.displayName) · \(candidate.platformUserId)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(candidate.reason)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("关联到该平台账号", action: onLink)
+                    .buttonStyle(.borderedProminent)
+                    .font(.caption)
+                Button("不是同一人", action: onNotLinked)
+                    .font(.caption)
+            }
+        }
+    }
+}
+
+private struct AISuggestionRow: View {
+    let candidate: AccountCandidate
+    let onUse: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(candidate.displayName)
+                Spacer()
+                Text("\(candidate.confidence)%")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            Text(candidate.reason)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button("采用此建议关联", action: onUse)
+                .buttonStyle(.bordered)
+                .font(.caption)
         }
     }
 }

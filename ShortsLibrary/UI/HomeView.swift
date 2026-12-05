@@ -87,7 +87,7 @@ struct HomeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("短视频资料库")
+            Text("短视频资源库")
                 .font(.largeTitle.bold())
             Text("本地收藏 · 已保存 \(activeItems.count) 条")
                 .font(.subheadline)

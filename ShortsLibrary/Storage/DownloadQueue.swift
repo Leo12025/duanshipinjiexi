@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 
-enum QueueTaskStatus: String {
+enum QueueTaskStatus: String, Codable {
     case pending
     case running
     case paused
@@ -11,8 +11,8 @@ enum QueueTaskStatus: String {
 }
 
 struct DownloadQueueTask: Identifiable {
-    let id = UUID()
-    let downloadID = UUID()
+    var id = UUID()
+    var downloadID = UUID()
     let url: URL
     let destination: URL
     let label: String
@@ -24,6 +24,18 @@ struct DownloadQueueTask: Identifiable {
     var error: String?
 }
 
+private struct DownloadQueueSnapshot: Codable {
+    let id: UUID
+    let downloadID: UUID
+    let url: URL
+    let destination: URL
+    let label: String
+    let progress: Double
+    let status: QueueTaskStatus
+    let generation: Int
+    let error: String?
+}
+
 @MainActor
 final class DownloadQueue: ObservableObject, @unchecked Sendable {
     static let shared = DownloadQueue()
@@ -31,6 +43,8 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
     @Published private(set) var tasks: [DownloadQueueTask] = []
     @Published private(set) var isRunning = false
     @Published private(set) var waitingForNetwork = false
+
+    private static let snapshotURL = AppPaths.root.appendingPathComponent("download-queue.json")
 
     private var cancellables: Set<AnyCancellable> = []
     private var cancelledIDs: Set<UUID> = []
@@ -41,6 +55,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
             "shorts.maxConcurrent": 1,
             "shorts.notifyOnComplete": true
         ])
+        restoreTasks()
 
         NetworkMonitor.shared.$isWiFi
             .dropFirst()
@@ -94,8 +109,52 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
             onError: onError
         )
         tasks.append(task)
+        persist()
         settingsChanged()
         return task.id
+    }
+
+    private func restoreTasks() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: Self.snapshotURL.path),
+              let data = try? Data(contentsOf: Self.snapshotURL),
+              let snapshots = try? JSONDecoder().decode([DownloadQueueSnapshot].self, from: data) else { return }
+        try? fm.removeItem(at: Self.snapshotURL)
+
+        tasks = snapshots.map { snapshot in
+            var task = DownloadQueueTask(
+                url: snapshot.url,
+                destination: snapshot.destination,
+                label: snapshot.label
+            )
+            task.id = snapshot.id
+            task.downloadID = snapshot.downloadID
+            task.progress = snapshot.progress
+            task.generation = snapshot.generation
+            // 闭包无法持久化，恢复的旧任务按中断处理，由用户重新下载。
+            task.status = .failed
+            task.error = "下载中断，请重新下载"
+            return task
+        }
+    }
+
+    private func persist() {
+        let snapshots = tasks.compactMap { task -> DownloadQueueSnapshot? in
+            guard task.status == .pending || task.status == .paused else { return nil }
+            return DownloadQueueSnapshot(
+                id: task.id,
+                downloadID: task.downloadID,
+                url: task.url,
+                destination: task.destination,
+                label: task.label,
+                progress: task.progress,
+                status: task.status,
+                generation: task.generation,
+                error: task.error
+            )
+        }
+        guard let data = try? JSONEncoder().encode(snapshots) else { return }
+        try? data.write(to: Self.snapshotURL, options: .atomic)
     }
 
     func settingsChanged() {
@@ -104,6 +163,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
 
     func clearCompleted() {
         tasks.removeAll { $0.status == .done || $0.status == .failed }
+        persist()
     }
 
     func cancel(id: UUID) {
@@ -117,6 +177,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
             tasks[index].status = .failed
             tasks[index].error = "已取消"
         }
+        persist()
         task.onError?("已取消")
     }
 
@@ -129,6 +190,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
         }
         tasks[index].generation += 1
         tasks[index].status = .paused
+        persist()
     }
 
     func resume(id: UUID) {
@@ -137,6 +199,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
         tasks[index].generation += 1
         tasks[index].status = .pending
         tasks[index].error = nil
+        persist()
         settingsChanged()
     }
 
@@ -208,7 +271,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
                   current.generation == generation,
                   current.status == .running,
                   !cancelledIDs.contains(id) else {
-                try? FileManager.default.removeItem(at: task.destination.appendingPathExtension("part"))
+                DownloadManager.cleanupPartials(for: task.destination)
                 return
             }
             updateStatus(id: id, status: .done)
@@ -222,6 +285,7 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
                   tasks[index].generation == generation else { return }
             tasks[index].status = .failed
             tasks[index].error = error.localizedDescription
+            persist()
             task.onError?(error.localizedDescription)
         }
     }
@@ -230,6 +294,8 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
         tasks[index].status = status
         if status == .done { tasks[index].progress = 1 }
+        // 运行中不重写快照：崩溃/杀进程时仍保留入队时的 pending 任务供启动恢复。
+        if status != .running { persist() }
     }
 
     private static func taskKey(url: URL, destination: URL) -> String {

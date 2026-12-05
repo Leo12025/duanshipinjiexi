@@ -27,45 +27,9 @@ struct ItemDetailView: View {
                 mediaSection
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(item.title)
-                        .font(.title3.weight(.semibold))
+                    headerSection
 
-                    HStack(spacing: 8) {
-                        Label(item.sourceEnum.displayName, systemImage: item.sourceEnum.icon)
-                        Text(Self.typeLabel(for: item))
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
-                        if let author = item.author {
-                            Text("作者：\(author)")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                    if let creator = item.creator {
-                        HStack(spacing: 12) {
-                            NavigationLink(value: creator) {
-                                Label("创作者：\(creator.name)", systemImage: "person")
-                            }
-                            Button("更换") { showingCreatorPicker = true }
-                            Button("取消关联") {
-                                CreatorRepository.unlink(item: item, from: creator, in: modelContext)
-                                try? modelContext.save()
-                                toast = "已取消创作者关联，本地内容已保留"
-                            }
-                        }
-                        .font(.caption)
-                    } else {
-                        Button {
-                            showingCreatorPicker = true
-                        } label: {
-                            Label("关联到创作者", systemImage: "person.badge.plus")
-                        }
-                        .font(.caption)
-                    }
+                    creatorSection
 
                     if let caption = item.caption, !caption.isEmpty {
                         Text(caption)
@@ -171,6 +135,55 @@ struct ItemDetailView: View {
                 }
             }
         }
+    }
+
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(item.title)
+                .font(.title3.weight(.semibold))
+
+            HStack(spacing: 8) {
+                Label(item.sourceEnum.displayName, systemImage: item.sourceEnum.icon)
+                Text(Self.typeLabel(for: item))
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+                if let author = item.author {
+                    Text("作者：\(author)")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var creatorSection: some View {
+        if let creator = item.creator {
+            HStack(spacing: 12) {
+                NavigationLink(value: creator) {
+                    Label("创作者：\(creator.name)", systemImage: "person")
+                }
+                Button("更正关联") { showingCreatorPicker = true }
+                Button("取消关联") { unlinkCreator(creator) }
+            }
+            .font(.caption)
+        } else {
+            Button {
+                showingCreatorPicker = true
+            } label: {
+                Label("关联到创作者", systemImage: "person.badge.plus")
+            }
+            .font(.caption)
+        }
+    }
+
+    private func unlinkCreator(_ creator: Creator) {
+        CreatorRepository.unlink(item: item, from: creator, in: modelContext)
+        try? modelContext.save()
+        toast = "视频/图文已保留"
     }
 
     private var shareTextLinkButton: some View {
@@ -485,7 +498,8 @@ struct ItemDetailView: View {
             let loggedIn = await LoginSessionManager.shared.isLoggedIn(for: pageURL)
             ParseCache.clear(for: pageURL, loggedIn: loggedIn)
             try await LinkIngestService.ingest(url: pageURL, modelContext: modelContext)
-            toast = "已重新解析，正在修复音轨"
+            LinkIngestService.redownload(item: item, in: modelContext)
+            toast = "已重新解析，正在重新下载"
         } catch {
             toast = error.localizedDescription
         }

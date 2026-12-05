@@ -120,7 +120,7 @@ struct ProfileView: View {
             .frame(width: 56, height: 56)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("短视频资料库")
+                Text("短视频资源库")
                     .font(.headline)
                 Text("本地收藏，不上传云端")
                     .font(.caption)
@@ -253,22 +253,22 @@ struct ProfileView: View {
     private var dataSection: some View {
         Section("数据管理") {
             Button { exportBackup() } label: {
-                SettingsRow(icon: "square.and.arrow.up.on.square", title: "导出 library.json")
+                SettingsRow(icon: "square.and.arrow.up.on.square", title: "导出创作者存档")
             }
             .foregroundStyle(.primary)
 
             Button { showingRestore = true } label: {
-                SettingsRow(icon: "square.and.arrow.down.on.square", title: "恢复 library.json")
+                SettingsRow(icon: "square.and.arrow.down.on.square", title: "恢复创作者存档")
             }
             .foregroundStyle(.primary)
 
             Button(role: .destructive) {
                 LibraryRepository.shared.purgeExpiredTrash(in: modelContext)
-                alertMessage = "已清理超过 30 天的回收站内容"
+                alertMessage = "已清理超过 30 天的最近删除内容"
             } label: {
                 SettingsRow(
                     icon: "trash",
-                    title: "清理过期回收站",
+                    title: "清理过期最近删除",
                     subtitle: "删除超过 30 天的项目",
                     tint: .red
                 )
@@ -278,7 +278,7 @@ struct ProfileView: View {
 
     private var aboutSection: some View {
         Section {
-            Text("短视频资料库 · 本地收藏")
+            Text("短视频资源库 · 本地中转")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(AppPaths.root.path)
@@ -334,7 +334,7 @@ struct ProfileView: View {
             do {
                 let count = try LibraryBackup.restore(from: url, in: modelContext)
                 CreatorMigrationService.runIfNeeded(in: modelContext)
-                alertMessage = "已恢复 \(count) 条记录"
+                alertMessage = "已恢复 \(count) 条创作者数据"
             } catch {
                 alertMessage = error.localizedDescription
             }

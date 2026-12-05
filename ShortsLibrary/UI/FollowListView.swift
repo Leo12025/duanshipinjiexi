@@ -28,6 +28,11 @@ struct FollowListView: View {
         pendingCandidates.filter(\.isPending).count
     }
 
+    private var duplicateTitle: String {
+        if duplicatePairs.isEmpty { return "平台账号查重" }
+        return "平台账号查重（\(duplicatePairs.count)）"
+    }
+
     private var filteredCreators: [Creator] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return creators.filter { creator in
@@ -81,7 +86,7 @@ struct FollowListView: View {
                     Button {
                         showingProfileImport = true
                     } label: {
-                        Label("解析主页并添加", systemImage: "link.badge.plus")
+                        Label("解析主页并添加平台账号", systemImage: "link.badge.plus")
                     }
                     Button {
                         showingImport = true
@@ -92,18 +97,13 @@ struct FollowListView: View {
                         refreshDuplicates()
                         showingDuplicates = true
                     } label: {
-                        Label(
-                            duplicatePairs.isEmpty
-                                ? "重复 / 相似查询"
-                                : "重复 / 相似查询（\(duplicatePairs.count)）",
-                            systemImage: "person.2.badge.gearshape"
-                        )
+                        Label(duplicateTitle, systemImage: "person.2.badge.gearshape")
                     }
                     if pendingCount > 0 {
                         Button {
                             showingCandidates = true
                         } label: {
-                            Label("待处理候选（\(pendingCount)）", systemImage: "tray.and.arrow.down")
+                            Label("待处理账号候选（\(pendingCount)）", systemImage: "tray.and.arrow.down")
                         }
                     }
                 }
@@ -117,7 +117,7 @@ struct FollowListView: View {
                 }
             }
             .navigationTitle("关注列表")
-            .searchable(text: $searchText, prompt: "搜索名称、ID、备注、分组、别名")
+            .searchable(text: $searchText, prompt: "搜索名称、ID、账号备注、本地备注、分组、别名")
             .navigationDestination(for: Creator.self) { creator in
                 CreatorDetailView(creator: creator)
             }
@@ -172,7 +172,7 @@ private struct FollowAccountRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let remark = account.remark, !remark.isEmpty {
-                Text("备注：\(remark)")
+                Text("账号备注：\(remark)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -199,11 +199,11 @@ private struct CreatorRow: View {
                     .foregroundStyle(.secondary)
             }
             if let note = creator.note, !note.isEmpty {
-                Text("备注：\(note)")
+                Text("本地备注：\(note)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text("\(creator.accounts.count) 个平台 · \(creator.items.count) 条本地内容")
+            Text("\(creator.accounts.count) 个平台账号 · \(creator.items.count) 条视频/图文")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -287,8 +287,8 @@ private struct FollowAccountEditView: View {
                 }
                 TextField("名称", text: $account.displayName)
             }
-            Section("本地信息") {
-                TextField("备注", text: Binding(
+            Section("账号信息") {
+                TextField("账号备注", text: Binding(
                     get: { account.remark ?? "" },
                     set: { account.remark = $0.isEmpty ? nil : $0 }
                 ))
@@ -317,7 +317,7 @@ private struct DuplicateListView: View {
         NavigationStack {
             List {
                 if pairs.isEmpty {
-                    Text("未发现重复或相似账号")
+                    Text("未发现重复或相似平台账号")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(pairs) { pair in
@@ -371,7 +371,7 @@ private struct FollowImportView: View {
                     }
                     TextEditor(text: $text)
                         .frame(minHeight: 120)
-                    Text("每行一个账号，格式：ID,名称,备注（备注可省略）")
+                    Text("每行一个平台账号，格式：ID,名称,账号备注（账号备注可省略）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -416,10 +416,10 @@ private struct FollowImportView: View {
             )
         }
         guard !drafts.isEmpty else {
-            message = "没有可导入的账号"
+            message = "没有可导入的平台账号"
             return
         }
         let count = await FollowListRepository.upsert(drafts: drafts, platform: platform, source: .manual, in: modelContext)
-        message = "已导入 \(count) 个账号"
+        message = "已导入 \(count) 个平台账号"
     }
 }

@@ -7,3 +7,15 @@
 "Translate" = "翻译";
 "Done" = "完成";
 "Cancel" = "取消";
+
+"creator.merge_existing" = "合并到已有创作者";
+"creator.local_note" = "本地备注";
+"creator.link" = "关联到创作者";
+"creator.clear_no_link_feedback" = "清除不再提示记录";
+"account.remark" = "账号备注";
+"account.candidate" = "账号候选";
+"candidate.skip_later" = "跳过，以后再说";
+"candidate.pending" = "待处理账号候选";
+"library.tab" = "资源库";
+"library.recently_deleted" = "最近删除";
+"library.video_and_image" = "视频/图文";

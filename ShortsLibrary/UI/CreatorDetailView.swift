@@ -13,17 +13,64 @@ struct CreatorDetailView: View {
     @State private var splitAccount: FollowedAccount?
     @State private var showingCreatorMerge = false
     @State private var isRefreshing = false
-    @State private var aiRemark: String?
+    @State private var remarkSuggestion: RemarkSuggestion?
     @State private var toast: String?
+
+    private struct RemarkSuggestion {
+        let localNote: String
+        let suggestedNote: String
+
+        var comparison: String {
+            let local = localNote.isEmpty ? "（空）" : localNote
+            return "当前本地备注：\(local)\n\n建议备注：\(suggestedNote)"
+        }
+    }
 
     private var items: [LibraryItem] {
         allItems.filter { !$0.isTrashed && $0.creator?.id == creator.id }
     }
 
+    private static var aiDisabled: Bool {
+        !AISettings.accountAssistEnabled || !AISettings.allowUpload
+    }
+
+    private var noteBinding: Binding<String> {
+        Binding(
+            get: { creator.note ?? "" },
+            set: { creator.note = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var profileSection: some View {
+        Section("资料") {
+            TextField("备注", text: noteBinding)
+            if !creator.aliases.isEmpty {
+                LabeledContent("别名", value: creator.aliases.joined(separator: " / "))
+            }
+            LabeledContent("更新于", value: creator.updatedAt.formatted(date: .abbreviated, time: .shortened))
+        }
+    }
+
+    private var accountsSection: some View {
+        Section("平台账号（\(creator.accounts.count)）") {
+            ForEach(creator.accounts) { account in
+                CreatorAccountRow(
+                    account: account,
+                    profileURL: canonicalURL(for: account),
+                    isRefreshing: isRefreshing,
+                    onSplit: { splitAccount = account },
+                    onEdit: { editingAccount = account },
+                    onCopy: { toast = "主页链接已复制" },
+                    onRefresh: { startRefresh(account) }
+                )
+            }
+        }
+    }
+
     private var savedItemsSection: some View {
         Section {
             if items.isEmpty {
-                Text("还没有关联到本地内容")
+                Text("还没有关联到视频/图文")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(items) { item in
@@ -35,11 +82,26 @@ struct CreatorDetailView: View {
         }
     }
 
-    private func unlink(_ item: LibraryItem) {
-        guard item.creator?.id == creator.id else { return }
-        CreatorRepository.unlink(item: item, from: creator, in: modelContext)
-        try? modelContext.save()
-        toast = "已取消与该创作者的关联，本地内容已保留"
+    private var organizationSection: some View {
+        Section("整理") {
+            Button("合并到其他创作者") { showingCreatorMerge = true }
+            Button("清除不再提示记录") { clearFeedback() }
+            Text("合并会转移账号与视频，并保留目标创作者的备注。拆分可在平台账号中点击“移出创作者”，单条视频可点击“取消关联”。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var aiSection: some View {
+        Section("AI") {
+            Button("AI 补充资料") { Task { await generateRemark() } }
+                .disabled(Self.aiDisabled)
+            if Self.aiDisabled {
+                Text("需先在「我的」→「AI 解析设置」中开启账号识别辅助并允许上传")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var creatorMergeSheet: some View {
@@ -50,59 +112,46 @@ struct CreatorDetailView: View {
         return view
     }
 
-    private func mergeCreator(into target: Creator) {
-        CreatorRepository.merge(creator, into: target, in: modelContext)
-        try? modelContext.save()
-        dismiss()
+    private var remarkAlertBinding: Binding<Bool> {
+        Binding(
+            get: { remarkSuggestion != nil },
+            set: { if !$0 { remarkSuggestion = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private var remarkAlertActions: some View {
+        Button("保留本地", role: .cancel) { remarkSuggestion = nil }
+        Button("采用建议") { applySuggestedRemark() }
+    }
+
+    private var toastBinding: Binding<Bool> {
+        Binding(
+            get: { toast != nil },
+            set: { if !$0 { toast = nil } }
+        )
+    }
+
+    private var splitBinding: Binding<Bool> {
+        Binding(
+            get: { splitAccount != nil },
+            set: { if !$0 { splitAccount = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private var splitActions: some View {
+        Button("移出并新建创作者", role: .destructive) { confirmSplit() }
+        Button("取消", role: .cancel) { splitAccount = nil }
     }
 
     var body: some View {
         List {
-            Section("资料") {
-                TextField("备注", text: Binding(
-                    get: { creator.note ?? "" },
-                    set: { creator.note = $0.isEmpty ? nil : $0 }
-                ))
-                if !creator.aliases.isEmpty {
-                    LabeledContent("别名", value: creator.aliases.joined(separator: " / "))
-                }
-                LabeledContent("更新于", value: creator.updatedAt.formatted(date: .abbreviated, time: .shortened))
-            }
-
-            Section("平台账号（\(creator.accounts.count)）") {
-                ForEach(creator.accounts) { account in
-                    CreatorAccountRow(
-                        account: account,
-                        profileURL: canonicalURL(for: account),
-                        isRefreshing: isRefreshing,
-                        onSplit: { splitAccount = account },
-                        onEdit: { editingAccount = account },
-                        onCopy: { toast = "主页链接已复制" },
-                        onRefresh: { Task { await refresh(account) } }
-                    )
-                }
-            }
-
+            profileSection
+            accountsSection
             savedItemsSection
-
-            Section("整理") {
-                Button("合并到其他创作者") { showingCreatorMerge = true }
-                Text("合并会转移账号与视频，并保留目标创作者的备注。拆分可在平台账号中点击“移出创作者”，单条视频可点击“取消关联”。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("AI") {
-                Button("AI 补充备注") {
-                    Task { await generateRemark() }
-                }
-                .disabled(!AISettings.accountAssistEnabled || !AISettings.allowUpload)
-                if !AISettings.accountAssistEnabled || !AISettings.allowUpload {
-                    Text("需先在「我的」→「AI 解析设置」中开启账号识别辅助并允许上传")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            organizationSection
+            aiSection
         }
         .navigationTitle(creator.name)
         .navigationDestination(for: LibraryItem.self) { item in
@@ -111,47 +160,60 @@ struct CreatorDetailView: View {
         .sheet(item: $editingAccount) { account in
             AccountEditView(account: account)
         }
-        .sheet(isPresented: $showingCreatorMerge) { creatorMergeSheet }
-        .alert("AI 备注建议", isPresented: Binding(
-            get: { aiRemark != nil },
-            set: { if !$0 { aiRemark = nil } }
-        )) {
-            Button("取消", role: .cancel) {}
-            Button("采用") {
-                if let aiRemark {
-                    creator.note = aiRemark
-                    creator.updatedAt = Date()
-                }
-            }
-        } message: {
-            Text(aiRemark ?? "")
+        .sheet(isPresented: $showingCreatorMerge) {
+            creatorMergeSheet
         }
-        .alert("提示", isPresented: Binding(
-            get: { toast != nil },
-            set: { if !$0 { toast = nil } }
-        )) {
+        .alert("AI 备注建议", isPresented: remarkAlertBinding) {
+            remarkAlertActions
+        } message: {
+            Text(remarkSuggestion?.comparison ?? "")
+        }
+        .alert("提示", isPresented: toastBinding) {
             Button("好的", role: .cancel) {}
         } message: {
             Text(toast ?? "")
         }
-        .confirmationDialog("移出创作者？", isPresented: Binding(
-            get: { splitAccount != nil },
-            set: { if !$0 { splitAccount = nil } }
-        ), titleVisibility: .visible) {
-            Button("移出并新建创作者", role: .destructive) {
-                if let splitAccount {
-                    let separated = CreatorRepository.split(account: splitAccount, from: creator, in: modelContext)
-                    try? modelContext.save()
-                    toast = "已拆分到「\(separated.name)」"
-                    self.splitAccount = nil
-                }
-            }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(
+            "移出创作者？",
+            isPresented: splitBinding,
+            titleVisibility: .visible
+        ) {
+            splitActions
         } message: {
-            Text("该账号及通过它关联的视频会移动到一个新的创作者，原创作者会保留其他账号与资料。")
+            Text("该账号及通过它关联的视频会移动到一个新的创作者，原账号所属创作者会保留其他账号与资料。")
         }
         .task { refreshStoredProfileURLs() }
         .onDisappear { try? modelContext.save() }
+    }
+
+    private func unlink(_ item: LibraryItem) {
+        guard item.creator?.id == creator.id else { return }
+        CreatorRepository.unlink(item: item, from: creator, in: modelContext)
+        try? modelContext.save()
+        toast = "已取消与该创作者的关联，视频/图文已保留"
+    }
+
+    private func clearFeedback() {
+        let count = AccountLinkingService.clearAllFeedback(in: modelContext)
+        toast = count == 0 ? "暂无不再提示记录" : "已清除 \(count) 条不再提示记录"
+    }
+
+    private func mergeCreator(into target: Creator) {
+        CreatorRepository.merge(creator, into: target, in: modelContext)
+        try? modelContext.save()
+        dismiss()
+    }
+
+    private func confirmSplit() {
+        guard let account = splitAccount else { return }
+        let separated = CreatorRepository.split(account: account, from: creator, in: modelContext)
+        try? modelContext.save()
+        toast = "已拆分到「\(separated.name)」"
+        splitAccount = nil
+    }
+
+    private func startRefresh(_ account: FollowedAccount) {
+        Task { await refresh(account) }
     }
 
     private func canonicalURL(for account: FollowedAccount) -> URL? {
@@ -196,14 +258,25 @@ struct CreatorDetailView: View {
     private func generateRemark() async {
         do {
             let suggestion = try await AIAccountAssistant.suggestRemark(for: creator, items: items)
-            if suggestion.isEmpty {
+            let trimmed = suggestion.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
                 toast = "AI 没有给出建议"
-            } else {
-                aiRemark = suggestion
+                return
             }
+            remarkSuggestion = RemarkSuggestion(localNote: creator.displayNote, suggestedNote: trimmed)
         } catch {
             toast = error.localizedDescription
         }
+    }
+
+    private func applySuggestedRemark() {
+        guard let suggestion = remarkSuggestion else { return }
+        let trimmed = suggestion.suggestedNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        creator.note = trimmed.isEmpty ? nil : trimmed
+        creator.updatedAt = Date()
+        try? modelContext.save()
+        remarkSuggestion = nil
+        toast = "已采用 AI 建议备注"
     }
 }
 
@@ -303,26 +376,14 @@ private struct AccountEditView: View {
                     LabeledContent("平台", value: account.platformEnum.displayName)
                     TextField("名称", text: $account.displayName)
                     TextField("ID", text: $account.platformUserId)
-                    TextField("唯一号", text: Binding(
-                        get: { account.uniqueID ?? "" },
-                        set: { account.uniqueID = $0.isEmpty ? nil : $0 }
-                    ))
-                    TextField("主页链接", text: Binding(
-                        get: { account.profileURLString ?? "" },
-                        set: { account.profileURLString = $0.isEmpty ? nil : $0 }
-                    ))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    TextField("唯一号", text: uniqueIDBinding)
+                    TextField("主页链接", text: profileURLBinding)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
                 Section("本地信息") {
-                    TextField("备注", text: Binding(
-                        get: { account.remark ?? "" },
-                        set: { account.remark = $0.isEmpty ? nil : $0 }
-                    ))
-                    TextField("分组", text: Binding(
-                        get: { account.groupName ?? "" },
-                        set: { account.groupName = $0.isEmpty ? nil : $0 }
-                    ))
+                    TextField("备注", text: remarkBinding)
+                    TextField("分组", text: groupNameBinding)
                 }
             }
             .navigationTitle("编辑账号")
@@ -335,5 +396,33 @@ private struct AccountEditView: View {
                 }
             }
         }
+    }
+
+    private var uniqueIDBinding: Binding<String> {
+        Binding(
+            get: { account.uniqueID ?? "" },
+            set: { account.uniqueID = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var profileURLBinding: Binding<String> {
+        Binding(
+            get: { account.profileURLString ?? "" },
+            set: { account.profileURLString = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var remarkBinding: Binding<String> {
+        Binding(
+            get: { account.remark ?? "" },
+            set: { account.remark = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var groupNameBinding: Binding<String> {
+        Binding(
+            get: { account.groupName ?? "" },
+            set: { account.groupName = $0.isEmpty ? nil : $0 }
+        )
     }
 }

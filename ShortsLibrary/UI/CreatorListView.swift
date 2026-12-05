@@ -12,7 +12,7 @@ private enum CreatorSort: String, CaseIterable, Identifiable {
         switch self {
         case .updated: return "最近更新"
         case .name: return "名称"
-        case .videos: return "视频数量"
+        case .videos: return "视频/图文数量"
         }
     }
 }
@@ -60,7 +60,7 @@ struct CreatorListView: View {
                         systemImage: "person.2",
                         title: creators.isEmpty ? "还没有创作者" : "没有匹配的创作者",
                         message: creators.isEmpty
-                            ? "解析主页、关联视频或手动添加后，创作者会出现在这里。"
+                            ? "解析主页、关联视频/图文或手动添加后，创作者会出现在这里。"
                             : "试试其他关键词，或新建一个创作者。",
                         buttonTitle: "新建创作者",
                         action: { showingNewCreator = true }
@@ -85,7 +85,7 @@ struct CreatorListView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("创作者")
-            .searchable(text: $searchText, prompt: "搜索名称、别名、备注、ID")
+            .searchable(text: $searchText, prompt: "搜索名称、别名、本地备注、ID")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -105,6 +105,14 @@ struct CreatorListView: View {
                     } label: {
                         Image(systemName: "person.2.badge.gearshape")
                             .accessibilityLabel("关注列表")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        clearFeedbackRecords()
+                    } label: {
+                        Image(systemName: "bell.slash")
+                            .accessibilityLabel("清除不再提示记录")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -149,6 +157,12 @@ struct CreatorListView: View {
         modelContext.insert(creator)
         try? modelContext.save()
         toast = "已创建创作者「\(name)」"
+    }
+
+    private func clearFeedbackRecords() {
+        AccountLinkingService.clearAllFeedback(in: modelContext)
+        try? modelContext.save()
+        toast = "已清除不再提示记录"
     }
 }
 
@@ -196,7 +210,7 @@ private struct CreatorCard: View {
 
             HStack(spacing: 12) {
                 Label("\(creator.accounts.count) 平台", systemImage: "link")
-                Label("\(creator.activeItems.count) 视频", systemImage: "play.rectangle")
+                Label("\(creator.activeItems.count) 视频/图文", systemImage: "play.rectangle")
             }
             .font(.caption2)
             .foregroundStyle(.tertiary)
@@ -223,7 +237,7 @@ struct CreatorNameSheet: View {
                     TextField("创作者名称", text: $name)
                         .textInputAutocapitalization(.words)
                 } footer: {
-                    Text("创建后可以在详情页合并账号、拆分账号或调整关联的视频。")
+                    Text("创建后可以在详情页合并平台账号、拆分平台账号或调整关联的视频/图文。")
                 }
             }
             .navigationTitle(title)
@@ -288,7 +302,7 @@ struct CreatorPickerView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(creator.name)
                                     .font(.subheadline.weight(.medium))
-                                Text("\(creator.accounts.count) 个平台 · \(creator.activeItems.count) 条视频")
+                                Text("\(creator.accounts.count) 个平台账号 · \(creator.activeItems.count) 条视频/图文")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 if let note = creator.displayNote.nonEmpty {
@@ -304,7 +318,7 @@ struct CreatorPickerView: View {
                     Text("已有创作者")
                 }
             }
-            .navigationTitle("关联创作者")
+            .navigationTitle("关联到创作者")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "搜索创作者")
             .toolbar {

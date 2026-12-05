@@ -179,11 +179,10 @@ final class CreatorLinkingTests: XCTestCase {
 
         let items = try context.fetch(FetchDescriptor<LibraryItem>())
         let accounts = try context.fetch(FetchDescriptor<FollowedAccount>())
-        XCTAssertNotNil(items.first?.creator)
-        XCTAssertEqual(
-            accounts.first?.profileURLString,
-            "https://www.douyin.com/user/uid1"
-        )
+        XCTAssertTrue(items.isEmpty, "资源库视频属于中转数据，不应从备份恢复")
+        let account = try XCTUnwrap(accounts.first)
+        XCTAssertEqual(account.profileURLString, "https://www.douyin.com/user/uid1")
+        XCTAssertNotNil(account.creator, "主页账号仍应纳入长期创作者存档")
     }
 
     func testMergeKeepsAccountsAndItems() throws {
@@ -266,13 +265,112 @@ final class CreatorLinkingTests: XCTestCase {
                 platformUserId: "valid_uid",
                 displayName: "张三",
                 confidence: 99,
-                evidence: "有效 ID"
+                evidence: "本地已有账号"
+            ),
+            AccountSuggestion(
+                platform: "douyin",
+                platformUserId: "hallucinated_uid",
+                displayName: "张三",
+                confidence: 99,
+                evidence: "幻觉 ID"
             )
         ])
 
-        let results = AIAccountAssistant.sanitizedAccounts(from: response, candidate: candidate)
+        let results = AIAccountAssistant.sanitizedAccounts(
+            from: response,
+            candidate: candidate,
+            allowedUserIDs: ["valid_uid"]
+        )
         XCTAssertEqual(results.count, 1)
         XCTAssertEqual(results.first?.platformUserId, "valid_uid")
         XCTAssertLessThanOrEqual(results.first?.confidence ?? 101, 80)
+    }
+
+    func testMigrationDoesNotRelinkUnlinkedItems() throws {
+        let context = try makeContext()
+        let item = makeItem(context: context)
+        item.authorMatchSource = "unlinked"
+        try context.save()
+
+        CreatorMigrationService.runIfNeeded(in: context)
+
+        XCTAssertNil(item.creator, "用户主动取消关联的视频不应被迁移重新挂回")
+    }
+
+    func testSuppressionWorksByCreatorIDAndCanBeCleared() throws {
+        let context = try makeContext()
+        let creatorID = UUID()
+        context.insert(AccountLinkFeedback(
+            candidateKey: "douyin::rejected",
+            creatorID: creatorID
+        ))
+        let candidate = AccountCandidate(
+            platform: .douyin,
+            platformUserId: "another_uid",
+            displayName: "其他账号",
+            confidence: 80,
+            reason: "测试"
+        )
+
+        XCTAssertTrue(AccountLinkingService.isSuppressed(
+            candidate: candidate,
+            creatorID: creatorID,
+            in: context
+        ))
+        XCTAssertFalse(AccountLinkingService.isSuppressed(
+            candidate: candidate,
+            creatorID: UUID(),
+            in: context
+        ))
+
+        XCTAssertEqual(AccountLinkingService.clearAllFeedback(in: context), 1)
+        XCTAssertFalse(AccountLinkingService.isSuppressed(
+            candidate: candidate,
+            creatorID: creatorID,
+            in: context
+        ))
+    }
+
+    func testBackupDoesNotOverwriteNewerLocalNote() throws {
+        let context = try makeContext()
+        let creatorID = UUID()
+        let now = Date()
+        let formatter = ISO8601DateFormatter()
+
+        let creator = Creator(name: "张三", note: "本地新备注")
+        creator.id = creatorID
+        creator.createdAt = now.addingTimeInterval(-3600)
+        creator.updatedAt = now.addingTimeInterval(3600)
+        context.insert(creator)
+        try context.save()
+
+        let backup: [String: Any] = [
+            "version": 3,
+            "exportedAt": formatter.string(from: now),
+            "items": NSNull(),
+            "creators": [[
+                "id": creatorID.uuidString,
+                "name": "张三",
+                "note": "备份旧备注",
+                "aliases": [],
+                "avatarPHash": NSNull(),
+                "accountIDs": [],
+                "itemIDs": [],
+                "createdAt": formatter.string(from: now.addingTimeInterval(-7200)),
+                "updatedAt": formatter.string(from: now)
+            ]],
+            "accounts": [],
+            "pendingCandidates": [],
+            "feedbacks": []
+        ]
+        let data = try JSONSerialization.data(withJSONObject: backup)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("creator-note-\(UUID().uuidString).json")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try LibraryBackup.restore(from: url, in: context)
+
+        XCTAssertEqual(creator.note, "本地新备注")
     }
 }

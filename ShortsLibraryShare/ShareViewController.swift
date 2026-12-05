@@ -7,7 +7,7 @@ final class ShareViewController: SLComposeServiceViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "短视频资料库"
+        title = "短视频资源库"
         placeholder = "粘贴分享文案或链接"
         loadIncomingContent()
     }
