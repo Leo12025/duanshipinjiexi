@@ -42,6 +42,18 @@ struct CreatorDetailView: View {
         toast = "已取消与该创作者的关联，本地内容已保留"
     }
 
+    private var creatorMergeSheet: some View {
+        AccountMergeView(excluding: creator) { target in
+            mergeCreator(into: target)
+        }
+    }
+
+    private func mergeCreator(into target: Creator) {
+        CreatorRepository.merge(creator, into: target, in: modelContext)
+        try? modelContext.save()
+        dismiss()
+    }
+
     var body: some View {
         List {
             Section("资料") {
@@ -97,13 +109,7 @@ struct CreatorDetailView: View {
         .sheet(item: $editingAccount) { account in
             AccountEditView(account: account)
         }
-        .sheet(isPresented: $showingCreatorMerge) {
-            AccountMergeView(excluding: creator) { target in
-                CreatorRepository.merge(creator, into: target, in: modelContext)
-                try? modelContext.save()
-                dismiss()
-            }
-        }
+        .sheet(isPresented: $showingCreatorMerge) { creatorMergeSheet }
         .alert("AI 备注建议", isPresented: Binding(
             get: { aiRemark != nil },
             set: { if !$0 { aiRemark = nil } }
