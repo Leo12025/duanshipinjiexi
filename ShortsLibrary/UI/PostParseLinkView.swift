@@ -40,7 +40,7 @@ struct PostParseLinkView: View {
                 }
 
                 if !localSuggestions.isEmpty {
-                    Section("本地相似账号") {
+                    Section {
                         ForEach(localSuggestions) { candidate in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(candidate.displayName)
@@ -63,6 +63,8 @@ struct PostParseLinkView: View {
                                 }
                             }
                         }
+                    } header: {
+                        Text("本地相似账号")
                     } footer: {
                         Text("按昵称、头像和备注在本地账号中查找，置信度达到 70% 才会列出；不会自动关联。")
                     }
