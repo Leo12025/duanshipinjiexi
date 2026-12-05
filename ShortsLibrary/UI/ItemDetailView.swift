@@ -17,7 +17,7 @@ struct ItemDetailView: View {
     @State private var fullScreenIndex = 0
     @State private var showingFullScreenVideo = false
     @State private var isSummarizing = false
-    @State private var showingCreatorLink = false
+    @State private var showingCreatorPicker = false
 
     @AppStorage(AISettingsKey.allowUpload) private var aiUploadAllowed = false
 
@@ -46,14 +46,21 @@ struct ItemDetailView: View {
                     .foregroundStyle(.secondary)
 
                     if let creator = item.creator {
-                        NavigationLink(value: creator) {
-                            Label("创作者：\(creator.name)", systemImage: "person")
+                        HStack(spacing: 12) {
+                            NavigationLink(value: creator) {
+                                Label("创作者：\(creator.name)", systemImage: "person")
+                            }
+                            Button("更换") { showingCreatorPicker = true }
+                            Button("取消关联") {
+                                CreatorRepository.unlink(item: item, from: creator, in: modelContext)
+                                try? modelContext.save()
+                                toast = "已取消创作者关联，本地内容已保留"
+                            }
                         }
                         .font(.caption)
-                    } else if item.author != nil {
+                    } else {
                         Button {
-                            AccountLinkingService.enqueueNameCandidate(for: item, in: modelContext)
-                            showingCreatorLink = true
+                            showingCreatorPicker = true
                         } label: {
                             Label("关联到创作者", systemImage: "person.badge.plus")
                         }
@@ -120,8 +127,8 @@ struct ItemDetailView: View {
         .navigationDestination(for: Creator.self) { creator in
             CreatorDetailView(creator: creator)
         }
-        .sheet(isPresented: $showingCreatorLink) {
-            PostParseLinkView(candidateIDs: [], itemID: item.id)
+        .sheet(isPresented: $showingCreatorPicker) {
+            CreatorPickerView(itemID: item.id)
         }
         .alert("确认删除", isPresented: $showingDelete) {
             Button("取消", role: .cancel) {}

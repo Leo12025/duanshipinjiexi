@@ -251,7 +251,7 @@ struct HomeView: View {
                 systemImage: "person.badge.key",
                 tint: .orange
             ) {
-                selectedTab = 2
+                selectedTab = 3
             }
 
             QuickActionCard(
@@ -260,7 +260,7 @@ struct HomeView: View {
                 systemImage: "externaldrive",
                 tint: .teal
             ) {
-                selectedTab = 2
+                selectedTab = 3
             }
         }
     }

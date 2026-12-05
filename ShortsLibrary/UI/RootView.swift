@@ -36,11 +36,17 @@ struct RootView: View {
                 }
                 .tag(1)
 
+            CreatorListView()
+                .tabItem {
+                    Label("创作者", systemImage: "person.2")
+                }
+                .tag(2)
+
             ProfileView()
                 .tabItem {
                     Label("我的", systemImage: "person.crop.circle")
                 }
-                .tag(2)
+                .tag(3)
         }
         .tint(.accentColor)
         .overlay(alignment: .top) {

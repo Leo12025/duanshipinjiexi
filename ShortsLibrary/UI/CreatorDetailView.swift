@@ -4,12 +4,14 @@ import UIKit
 
 struct CreatorDetailView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
 
     @Bindable var creator: Creator
     @Query(sort: \LibraryItem.createdAt, order: .reverse) private var allItems: [LibraryItem]
 
     @State private var editingAccount: FollowedAccount?
     @State private var splitAccount: FollowedAccount?
+    @State private var showingCreatorMerge = false
     @State private var isRefreshing = false
     @State private var aiRemark: String?
     @State private var toast: String?
@@ -112,6 +114,13 @@ struct CreatorDetailView: View {
                 }
             }
 
+            Section("整理") {
+                Button("合并到其他创作者") { showingCreatorMerge = true }
+                Text("合并会转移账号与视频，并保留目标创作者的备注。拆分可在平台账号中点击“移出创作者”，单条视频可点击“取消关联”。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("AI") {
                 Button("AI 补充备注") {
                     Task { await generateRemark() }
@@ -130,6 +139,13 @@ struct CreatorDetailView: View {
         }
         .sheet(item: $editingAccount) { account in
             AccountEditView(account: account)
+        }
+        .sheet(isPresented: $showingCreatorMerge) {
+            AccountMergeView(excluding: creator) { target in
+                CreatorRepository.merge(creator, into: target, in: modelContext)
+                try? modelContext.save()
+                dismiss()
+            }
         }
         .alert("AI 备注建议", isPresented: Binding(
             get: { aiRemark != nil },
