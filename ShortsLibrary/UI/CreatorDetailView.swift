@@ -35,50 +35,15 @@ struct CreatorDetailView: View {
 
             Section("平台账号（\(creator.accounts.count)）") {
                 ForEach(creator.accounts) { account in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(account.displayName)
-                                .font(.subheadline.weight(.medium))
-                            Spacer()
-                            Text(account.platformEnum.displayName)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("ID：\(account.platformUserId)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let uniqueID = account.uniqueID, !uniqueID.isEmpty {
-                            Text("唯一号：\(uniqueID)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let remark = account.remark, !remark.isEmpty {
-                            Text("备注：\(remark)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        HStack(spacing: 12) {
-                            if let url = canonicalURL(for: account) {
-                                Link("打开主页", destination: url)
-                                    .font(.caption)
-                                Button("复制") {
-                                    UIPasteboard.general.string = url.absoluteString
-                                    toast = "主页链接已复制"
-                                }
-                                .font(.caption)
-                                Button("刷新") {
-                                    Task { await refresh(account) }
-                                }
-                                .font(.caption)
-                                .disabled(isRefreshing)
-                            }
-                            Button("移出创作者") { splitAccount = account }
-                                .font(.caption)
-                            Button("编辑") { editingAccount = account }
-                                .font(.caption)
-                        }
-                    }
-                    .padding(.vertical, 3)
+                    CreatorAccountRow(
+                        account: account,
+                        profileURL: canonicalURL(for: account),
+                        isRefreshing: isRefreshing,
+                        onSplit: { splitAccount = account },
+                        onEdit: { editingAccount = account },
+                        onCopy: { toast = "主页链接已复制" },
+                        onRefresh: { Task { await refresh(account) } }
+                    )
                 }
             }
 
@@ -238,6 +203,65 @@ struct CreatorDetailView: View {
             }
         } catch {
             toast = error.localizedDescription
+        }
+    }
+}
+
+private struct CreatorAccountRow: View {
+    let account: FollowedAccount
+    let profileURL: URL?
+    let isRefreshing: Bool
+    let onSplit: () -> Void
+    let onEdit: () -> Void
+    let onCopy: () -> Void
+    let onRefresh: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(account.displayName)
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(account.platformEnum.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text("ID：\(account.platformUserId)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let uniqueID = account.uniqueID, !uniqueID.isEmpty {
+                Text("唯一号：\(uniqueID)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let remark = account.remark, !remark.isEmpty {
+                Text("备注：\(remark)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            actions
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            if let url = profileURL {
+                Link("打开主页", destination: url)
+                    .font(.caption)
+                Button("复制") {
+                    UIPasteboard.general.string = url.absoluteString
+                    onCopy()
+                }
+                .font(.caption)
+                Button("刷新", action: onRefresh)
+                    .font(.caption)
+                    .disabled(isRefreshing)
+            }
+            Button("移出创作者", action: onSplit)
+                .font(.caption)
+            Button("编辑", action: onEdit)
+                .font(.caption)
         }
     }
 }
