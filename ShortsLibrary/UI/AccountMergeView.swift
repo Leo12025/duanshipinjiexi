@@ -5,7 +5,7 @@ struct AccountMergeView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Creator.updatedAt, order: .reverse) private var creators: [Creator]
 
-    let excluding: Creator?
+    var excluding: Creator?
     let onSelect: (Creator) -> Void
 
     @State private var searchText = ""

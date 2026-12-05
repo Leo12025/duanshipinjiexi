@@ -43,9 +43,11 @@ struct CreatorDetailView: View {
     }
 
     private var creatorMergeSheet: some View {
-        AccountMergeView(excluding: creator) { target in
+        var view = AccountMergeView { target in
             mergeCreator(into: target)
         }
+        view.excluding = creator
+        return view
     }
 
     private func mergeCreator(into target: Creator) {
