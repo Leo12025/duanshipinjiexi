@@ -7,6 +7,7 @@ struct BilibiliParser: PlatformParser {
     func parse(url: URL) async throws -> ParsedMedia {
         let (html, finalURL) = try await PublicPageLoader.load(url: url)
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
+        let authorIdentity = AuthorExtractor.extract(platform: .bilibili, html: html, url: finalURL)
 
         guard let sourceId = extractSourceID(from: finalURL, html: html) else {
             throw AppError.parsingFailed("无法提取 B站内容 ID")
@@ -40,7 +41,10 @@ struct BilibiliParser: PlatformParser {
             images: images,
             videos: videos,
             audioURL: audios.first,
-            needsAudioMux: !audios.isEmpty && !videos.isEmpty
+            needsAudioMux: !audios.isEmpty && !videos.isEmpty,
+            authorID: authorIdentity.userID,
+            authorUniqueID: authorIdentity.uniqueID,
+            authorProfileURL: authorIdentity.profileURL
         )
     }
 

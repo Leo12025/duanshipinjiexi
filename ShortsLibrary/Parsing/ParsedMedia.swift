@@ -138,6 +138,9 @@ struct ParsedMedia {
     let videos: [VideoCandidate]
     let audioURL: URL?
     let needsAudioMux: Bool
+    var authorID: String? = nil
+    var authorUniqueID: String? = nil
+    var authorProfileURL: URL? = nil
 
     private static func rank(_ candidate: VideoCandidate) -> (Int, Int, Int, Int, Int) {
         let watermarkPriority = candidate.isWatermarked ? 0 : (candidate.prefersNoWatermark ? 2 : 1)

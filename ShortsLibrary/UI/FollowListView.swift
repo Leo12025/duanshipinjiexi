@@ -8,19 +8,37 @@ struct FollowListView: View {
     @Query(sort: \FollowedAccount.syncedAt, order: .reverse)
     private var accounts: [FollowedAccount]
 
+    @Query(sort: \Creator.updatedAt, order: .reverse)
+    private var creators: [Creator]
+
+    @Query(sort: \PendingAccountCandidate.createdAt, order: .reverse)
+    private var pendingCandidates: [PendingAccountCandidate]
+
     @State private var searchText = ""
     @State private var platformFilter: MediaSource?
     @State private var showingDuplicates = false
     @State private var showingImport = false
+    @State private var showingProfileImport = false
+    @State private var showingCandidates = false
     @State private var message: String?
     @State private var isSyncing = false
 
-    private var filtered: [FollowedAccount] {
+    private var pendingCount: Int {
+        pendingCandidates.filter(\.isPending).count
+    }
+
+    private var filteredCreators: [Creator] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return accounts.filter { account in
-            if let platformFilter, account.platformEnum != platformFilter { return false }
+        return creators.filter { creator in
+            if let platformFilter,
+               !creator.accounts.contains(where: { $0.platformEnum == platformFilter }) { return false }
             guard !query.isEmpty else { return true }
-            return [account.platformUserId, account.secUserId ?? "", account.displayName, account.remark ?? "", account.groupName ?? ""]
+            let accountText = creator.accounts.map { account in
+                [account.platformUserId, account.secUserId ?? "", account.displayName,
+                 account.remark ?? "", account.groupName ?? "", account.uniqueID ?? ""]
+                    .joined(separator: " ")
+            }.joined(separator: " ")
+            return ([creator.name, creator.note ?? ""] + creator.aliases + [accountText])
                 .joined(separator: " ")
                 .lowercased()
                 .contains(query)
@@ -60,35 +78,53 @@ struct FollowListView: View {
                         }
                     }
                     Button {
-                        showingDuplicates = true
+                        showingProfileImport = true
                     } label: {
-                        Label("重复 / 相似查询（\(duplicates.count)）", systemImage: "person.2.badge.gearshape")
+                        Label("解析主页并添加", systemImage: "link.badge.plus")
                     }
                     Button {
                         showingImport = true
                     } label: {
                         Label("手动导入 / 添加", systemImage: "plus.square.on.square")
                     }
+                    Button {
+                        showingDuplicates = true
+                    } label: {
+                        Label("重复 / 相似查询（\(duplicates.count)）", systemImage: "person.2.badge.gearshape")
+                    }
+                    if pendingCount > 0 {
+                        Button {
+                            showingCandidates = true
+                        } label: {
+                            Label("待处理候选（\(pendingCount)）", systemImage: "tray.and.arrow.down")
+                        }
+                    }
                 }
 
-                Section("关注账号（\(filtered.count)）") {
-                    ForEach(filtered) { account in
-                        NavigationLink(value: account) {
-                            FollowAccountRow(account: account)
+                Section("创作者（\(filteredCreators.count)）") {
+                    ForEach(filteredCreators) { creator in
+                        NavigationLink(value: creator) {
+                            CreatorRow(creator: creator)
                         }
                     }
                 }
             }
             .navigationTitle("关注列表")
-            .searchable(text: $searchText, prompt: "搜索 ID、名称、备注、分组")
-            .navigationDestination(for: FollowedAccount.self) { account in
-                FollowAccountEditView(account: account)
+            .searchable(text: $searchText, prompt: "搜索名称、ID、备注、分组、别名")
+            .navigationDestination(for: Creator.self) { creator in
+                CreatorDetailView(creator: creator)
             }
             .sheet(isPresented: $showingDuplicates) {
                 DuplicateListView(pairs: duplicates)
             }
             .sheet(isPresented: $showingImport) {
                 FollowImportView()
+            }
+            .sheet(isPresented: $showingProfileImport) {
+                ProfileImportView()
+            }
+            .sheet(isPresented: $showingCandidates) {
+                PostParseLinkView(candidateIDs: [])
             }
             .alert("提示", isPresented: Binding(
                 get: { message != nil },
@@ -138,6 +174,94 @@ private struct FollowAccountRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+private struct CreatorRow: View {
+    let creator: Creator
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(creator.name)
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(creator.accounts.map(\.platformEnum.displayName).joined(separator: " / "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let note = creator.note, !note.isEmpty {
+                Text("备注：\(note)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text("\(creator.accounts.count) 个平台 · \(creator.items.count) 条本地内容")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+private struct ProfileImportView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var urlText = ""
+    @State private var isWorking = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("粘贴用户主页链接", text: $urlText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } footer: {
+                    Text("支持抖音、快手、小红书、B站、视频号主页；解析后会按 UID 生成规范主页链接。")
+                }
+                if isWorking {
+                    Section { ProgressView("正在解析主页…") }
+                }
+            }
+            .navigationTitle("解析主页")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") { Task { await addProfile() } }
+                        .disabled(isWorking)
+                }
+            }
+            .alert("提示", isPresented: Binding(
+                get: { message != nil },
+                set: { if !$0 { message = nil } }
+            )) {
+                Button("好的", role: .cancel) {
+                    if message?.hasPrefix("已添加") == true { dismiss() }
+                }
+            } message: {
+                Text(message ?? "")
+            }
+        }
+    }
+
+    private func addProfile() async {
+        guard let url = URL(string: urlText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            message = "请输入有效的主页链接"
+            return
+        }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let account = try await FollowProfileService.ingest(url: url, in: modelContext)
+            message = "已添加 \(account.displayName)"
+        } catch {
+            message = error.localizedDescription
         }
     }
 }

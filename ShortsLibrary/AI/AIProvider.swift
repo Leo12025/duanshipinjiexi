@@ -108,6 +108,7 @@ enum AISettingsKey {
     static let customModel = "shorts.ai.customModel"
     static let allowUpload = "shorts.ai.allowUpload"
     static let autoSummarize = "shorts.ai.autoSummarize"
+    static let accountAssistEnabled = "shorts.ai.accountAssistEnabled"
     static let frameCount = "shorts.ai.frameCount"
     static let imageMaxSize = "shorts.ai.imageMaxSize"
     static let summaryLanguage = "shorts.ai.summaryLanguage"
@@ -125,6 +126,10 @@ enum AISettings {
 
     static var autoSummarize: Bool {
         UserDefaults.standard.bool(forKey: AISettingsKey.autoSummarize)
+    }
+
+    static var accountAssistEnabled: Bool {
+        UserDefaults.standard.bool(forKey: AISettingsKey.accountAssistEnabled)
     }
 
     static var frameCount: Int {

@@ -22,6 +22,8 @@ struct HomeView: View {
     @State private var loginRequiredPlatform: PlatformLogin?
     @State private var showingQueue = false
     @State private var showingFollows = false
+    @State private var showingPostParse = false
+    @State private var postParseIDs: [UUID] = []
 
     private var activeItems: [LibraryItem] {
         allItems.filter { !$0.isTrashed }
@@ -74,6 +76,9 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showingFollows) {
                 FollowListView()
+            }
+            .sheet(isPresented: $showingPostParse) {
+                PostParseLinkView(candidateIDs: postParseIDs)
             }
             .onAppear { consumeExternalInput() }
             .onChange(of: externalInput) { _, _ in consumeExternalInput() }
@@ -313,6 +318,8 @@ struct HomeView: View {
             let outcome = try await LinkIngestService.ingest(text: textToParse, modelContext: modelContext)
             parseMessage = outcome.message
             existingItem = outcome.isNew ? nil : outcome.item
+            postParseIDs = outcome.pendingCandidateIDs
+            showingPostParse = !postParseIDs.isEmpty
             inputText = ""
         } catch {
             parseFailed = true

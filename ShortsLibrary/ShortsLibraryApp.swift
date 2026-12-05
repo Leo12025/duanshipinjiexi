@@ -9,6 +9,13 @@ struct ShortsLibraryApp: App {
         WindowGroup {
             RootView()
         }
-        .modelContainer(for: [LibraryItem.self, MediaFile.self, FollowedAccount.self])
+        .modelContainer(for: [
+            LibraryItem.self,
+            MediaFile.self,
+            FollowedAccount.self,
+            Creator.self,
+            PendingAccountCandidate.self,
+            AccountLinkFeedback.self
+        ])
     }
 }

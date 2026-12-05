@@ -19,15 +19,28 @@ enum FollowListRepository {
             }
             let existing = find(platform: platform, platformUserId: draft.platformUserId, in: context)
                 ?? find(platform: platform, secUserId: draft.secUserId, in: context)
+            let profileURL = draft.profileURLString.flatMap(URL.init(string:))
+                ?? ProfileURLBuilder.canonicalURL(
+                    for: platform,
+                    userID: draft.platformUserId,
+                    uniqueID: draft.uniqueID
+                )
             if let existing {
+                if existing.displayName != draft.displayName {
+                    existing.creator?.addAlias(existing.displayName)
+                }
                 existing.displayName = draft.displayName
                 existing.secUserId = draft.secUserId ?? existing.secUserId
-                existing.remark = draft.remark ?? existing.remark
-                existing.groupName = draft.groupName ?? existing.groupName
+                existing.uniqueID = draft.uniqueID ?? existing.uniqueID
+                if (existing.remark ?? "").isEmpty { existing.remark = draft.remark }
+                if (existing.groupName ?? "").isEmpty { existing.groupName = draft.groupName }
                 existing.avatarURLString = draft.avatarURLString ?? existing.avatarURLString
                 if let hash { existing.avatarPHash = hash }
+                if let profileURL { existing.profileURLString = profileURL.absoluteString }
+                existing.lastCheckedAt = Date()
                 existing.source = source.rawValue
                 existing.syncedAt = Date()
+                CreatorRepository.ensure(for: existing, in: context)
             } else {
                 let account = FollowedAccount(
                     platform: platform,
@@ -37,10 +50,14 @@ enum FollowListRepository {
                     remark: draft.remark,
                     groupName: draft.groupName,
                     avatarURLString: draft.avatarURLString,
+                    profileURLString: profileURL?.absoluteString,
+                    uniqueID: draft.uniqueID,
+                    lastCheckedAt: Date(),
                     source: source
                 )
                 account.avatarPHash = hash
                 context.insert(account)
+                CreatorRepository.ensure(for: account, in: context)
                 count += 1
             }
         }
@@ -91,8 +108,10 @@ enum FollowListRepository {
 struct FollowedAccountDraft: Sendable, Codable {
     let platformUserId: String
     let secUserId: String?
+    var uniqueID: String? = nil
     let displayName: String
     let remark: String?
     let groupName: String?
     let avatarURLString: String?
+    var profileURLString: String? = nil
 }

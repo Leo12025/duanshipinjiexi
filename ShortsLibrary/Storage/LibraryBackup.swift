@@ -6,11 +6,27 @@ enum LibraryBackup {
     static func export(in context: ModelContext) throws -> URL {
         let descriptor = FetchDescriptor<LibraryItem>(sortBy: [SortDescriptor(\.createdAt)])
         let items = (try? context.fetch(descriptor)) ?? []
-
         let followAccounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        let creators = (try? context.fetch(FetchDescriptor<Creator>())) ?? []
+        let candidates = (try? context.fetch(FetchDescriptor<PendingAccountCandidate>())) ?? []
+        let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
+
         let backup = LibraryBackupFile(
-            version: 1,
+            version: 2,
             exportedAt: Date(),
+            creators: creators.map { creator in
+                LibraryBackupCreator(
+                    id: creator.id,
+                    name: creator.name,
+                    note: creator.note,
+                    aliases: creator.aliases,
+                    avatarPHash: creator.avatarPHash,
+                    accountIDs: creator.accounts.map(\.id),
+                    itemIDs: creator.items.map(\.id),
+                    createdAt: creator.createdAt,
+                    updatedAt: creator.updatedAt
+                )
+            },
             accounts: followAccounts.map { account in
                 LibraryBackupAccount(
                     id: account.id,
@@ -22,6 +38,10 @@ enum LibraryBackup {
                     groupName: account.groupName,
                     avatarURLString: account.avatarURLString,
                     avatarPHash: account.avatarPHash,
+                    profileURLString: account.profileURLString,
+                    uniqueID: account.uniqueID,
+                    lastCheckedAt: account.lastCheckedAt,
+                    creatorID: account.creator?.id,
                     source: account.source,
                     syncedAt: account.syncedAt,
                     createdAt: account.createdAt
@@ -65,6 +85,10 @@ enum LibraryBackup {
                     aiStatus: item.aiStatus,
                     aiError: item.aiError,
                     aiUpdatedAt: item.aiUpdatedAt,
+                    creatorID: item.creator?.id,
+                    authorAccountID: item.authorAccountID,
+                    authorMatchConfidence: item.authorMatchConfidence,
+                    authorMatchSource: item.authorMatchSource,
                     files: item.files.map { file in
                         LibraryBackupMediaFile(
                             relativePath: file.relativePath,
@@ -79,6 +103,36 @@ enum LibraryBackup {
                             segmentCount: file.segmentCount
                         )
                     }
+                )
+            },
+            pendingCandidates: candidates.map {
+                LibraryBackupCandidate(
+                    id: $0.id,
+                    platform: $0.platform,
+                    platformUserId: $0.platformUserId,
+                    secUserId: $0.secUserId,
+                    uniqueID: $0.uniqueID,
+                    displayName: $0.displayName,
+                    remark: $0.remark,
+                    profileURLString: $0.profileURLString,
+                    avatarURLString: $0.avatarURLString,
+                    confidence: $0.confidence,
+                    reason: $0.reason,
+                    source: $0.source,
+                    itemID: $0.itemID,
+                    status: $0.status,
+                    createdAt: $0.createdAt
+                )
+            },
+            feedbacks: feedbacks.filter { $0.isActive }.map {
+                LibraryBackupFeedback(
+                    id: $0.id,
+                    itemID: $0.itemID,
+                    candidateKey: $0.candidateKey,
+                    creatorID: $0.creatorID,
+                    reason: $0.reason,
+                    createdAt: $0.createdAt,
+                    expiresAt: $0.expiresAt
                 )
             }
         )
@@ -102,9 +156,32 @@ enum LibraryBackup {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let backup = try decoder.decode(LibraryBackupFile.self, from: data)
-        guard backup.version <= 1 else {
+        guard backup.version <= 2 else {
             throw AppError.fileSystem("不支持的备份版本 \(backup.version)")
         }
+
+        var creatorsByID: [UUID: Creator] = [:]
+        for saved in backup.creators ?? [] {
+            let savedID = saved.id
+            let creator: Creator
+            if let existing = (try? context.fetch(FetchDescriptor<Creator>(
+                predicate: #Predicate { $0.id == savedID }
+            )))?.first {
+                creator = existing
+            } else {
+                creator = Creator(name: saved.name, note: saved.note)
+                creator.id = saved.id
+                context.insert(creator)
+            }
+            creator.name = saved.name
+            creator.note = saved.note
+            creator.aliases = saved.aliases
+            creator.avatarPHash = saved.avatarPHash
+            creator.createdAt = saved.createdAt
+            creator.updatedAt = saved.updatedAt
+            creatorsByID[saved.id] = creator
+        }
+        var restoredCreators = creatorsByID.count
 
         let allItems = (try? context.fetch(FetchDescriptor<LibraryItem>())) ?? []
         var existingByKey: [String: LibraryItem] = [:]
@@ -114,7 +191,6 @@ enum LibraryBackup {
 
         var seenItemKeys: Set<String> = []
         var restoredItems = 0
-
         for saved in backup.items {
             let itemKey = key(source: saved.source, sourceId: saved.sourceId)
             guard seenItemKeys.insert(itemKey).inserted,
@@ -173,6 +249,10 @@ enum LibraryBackup {
             item.aiStatus = saved.aiStatus ?? "idle"
             item.aiError = saved.aiError
             item.aiUpdatedAt = saved.aiUpdatedAt
+            item.authorAccountID = saved.authorAccountID
+            item.authorMatchConfidence = saved.authorMatchConfidence
+            item.authorMatchSource = saved.authorMatchSource
+            item.creator = saved.creatorID.flatMap { creatorsByID[$0] }
 
             for file in item.files { context.delete(file) }
             item.files = []
@@ -233,6 +313,9 @@ enum LibraryBackup {
                     remark: saved.remark,
                     groupName: saved.groupName,
                     avatarURLString: saved.avatarURLString,
+                    profileURLString: saved.profileURLString,
+                    uniqueID: saved.uniqueID,
+                    lastCheckedAt: saved.lastCheckedAt,
                     source: source
                 )
                 account.id = saved.id
@@ -244,14 +327,82 @@ enum LibraryBackup {
             account.groupName = saved.groupName
             account.avatarURLString = saved.avatarURLString
             account.avatarPHash = saved.avatarPHash
+            account.profileURLString = saved.profileURLString ?? ProfileURLBuilder.canonicalURL(
+                for: platform,
+                userID: saved.platformUserId,
+                uniqueID: saved.uniqueID
+            )?.absoluteString
+            account.uniqueID = saved.uniqueID
+            account.lastCheckedAt = saved.lastCheckedAt
             account.syncedAt = saved.syncedAt
             account.createdAt = saved.createdAt
+            account.creator = saved.creatorID.flatMap { creatorsByID[$0] }
             accountsByKey[accountKey] = account
             restoredAccounts += 1
         }
 
+        if (backup.creators ?? []).isEmpty {
+            for account in accountsByKey.values where account.creator == nil {
+                let creator = Creator(name: account.displayName, note: account.remark)
+                context.insert(creator)
+                creator.accounts.append(account)
+                creatorsByID[creator.id] = creator
+                restoredCreators += 1
+            }
+        }
+
+        var restoredCandidates = 0
+        for saved in backup.pendingCandidates ?? [] {
+            let savedID = saved.id
+            let descriptor = FetchDescriptor<PendingAccountCandidate>(
+                predicate: #Predicate { $0.id == savedID }
+            )
+            let candidate = (try? context.fetch(descriptor))?.first ?? {
+                let value = PendingAccountCandidate(
+                    platform: MediaSource(rawValue: saved.platform) ?? .douyin,
+                    platformUserId: saved.platformUserId,
+                    secUserId: saved.secUserId,
+                    uniqueID: saved.uniqueID,
+                    displayName: saved.displayName,
+                    remark: saved.remark,
+                    profileURLString: saved.profileURLString,
+                    avatarURLString: saved.avatarURLString,
+                    confidence: saved.confidence,
+                    reason: saved.reason,
+                    source: saved.source,
+                    itemID: saved.itemID
+                )
+                value.id = saved.id
+                context.insert(value)
+                return value
+            }()
+            candidate.status = saved.status
+            candidate.createdAt = saved.createdAt
+            restoredCandidates += 1
+        }
+
+        var restoredFeedbacks = 0
+        for saved in backup.feedbacks ?? [] where saved.expiresAt > Date() {
+            let savedID = saved.id
+            let descriptor = FetchDescriptor<AccountLinkFeedback>(
+                predicate: #Predicate { $0.id == savedID }
+            )
+            guard (try? context.fetch(descriptor))?.first == nil else { continue }
+            let feedback = AccountLinkFeedback(
+                itemID: saved.itemID,
+                candidateKey: saved.candidateKey,
+                creatorID: saved.creatorID,
+                reason: saved.reason,
+                expiresAt: saved.expiresAt
+            )
+            feedback.id = saved.id
+            feedback.createdAt = saved.createdAt
+            context.insert(feedback)
+            restoredFeedbacks += 1
+        }
+
         try context.save()
-        return restoredItems + restoredAccounts
+        return restoredItems + restoredAccounts + restoredCreators + restoredCandidates + restoredFeedbacks
     }
 
     private static func isValidRelativePath(_ path: String) -> Bool {
@@ -272,8 +423,23 @@ enum LibraryBackup {
 private struct LibraryBackupFile: Codable {
     let version: Int
     let exportedAt: Date
+    let creators: [LibraryBackupCreator]?
     let accounts: [LibraryBackupAccount]?
     let items: [LibraryBackupItem]
+    let pendingCandidates: [LibraryBackupCandidate]?
+    let feedbacks: [LibraryBackupFeedback]?
+}
+
+private struct LibraryBackupCreator: Codable {
+    let id: UUID
+    let name: String
+    let note: String?
+    let aliases: [String]
+    let avatarPHash: String?
+    let accountIDs: [UUID]
+    let itemIDs: [UUID]
+    let createdAt: Date
+    let updatedAt: Date
 }
 
 private struct LibraryBackupAccount: Codable {
@@ -286,6 +452,10 @@ private struct LibraryBackupAccount: Codable {
     let groupName: String?
     let avatarURLString: String?
     let avatarPHash: String?
+    let profileURLString: String?
+    let uniqueID: String?
+    let lastCheckedAt: Date?
+    let creatorID: UUID?
     let source: String
     let syncedAt: Date
     let createdAt: Date
@@ -328,6 +498,10 @@ private struct LibraryBackupItem: Codable {
     let aiStatus: String?
     let aiError: String?
     let aiUpdatedAt: Date?
+    let creatorID: UUID?
+    let authorAccountID: UUID?
+    let authorMatchConfidence: Int?
+    let authorMatchSource: String?
     let files: [LibraryBackupMediaFile]
 }
 
@@ -342,4 +516,32 @@ private struct LibraryBackupMediaFile: Codable {
     let isLongImageSplit: Bool?
     let segmentIndex: Int?
     let segmentCount: Int?
+}
+
+private struct LibraryBackupCandidate: Codable {
+    let id: UUID
+    let platform: String
+    let platformUserId: String
+    let secUserId: String?
+    let uniqueID: String?
+    let displayName: String
+    let remark: String?
+    let profileURLString: String?
+    let avatarURLString: String?
+    let confidence: Int
+    let reason: String
+    let source: String
+    let itemID: UUID?
+    let status: String
+    let createdAt: Date
+}
+
+private struct LibraryBackupFeedback: Codable {
+    let id: UUID
+    let itemID: UUID?
+    let candidateKey: String
+    let creatorID: UUID?
+    let reason: String
+    let createdAt: Date
+    let expiresAt: Date
 }

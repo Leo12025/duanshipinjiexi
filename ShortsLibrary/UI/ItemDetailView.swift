@@ -17,6 +17,7 @@ struct ItemDetailView: View {
     @State private var fullScreenIndex = 0
     @State private var showingFullScreenVideo = false
     @State private var isSummarizing = false
+    @State private var showingCreatorLink = false
 
     @AppStorage(AISettingsKey.allowUpload) private var aiUploadAllowed = false
 
@@ -43,6 +44,21 @@ struct ItemDetailView: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                    if let creator = item.creator {
+                        NavigationLink(value: creator) {
+                            Label("创作者：\(creator.name)", systemImage: "person")
+                        }
+                        .font(.caption)
+                    } else if item.author != nil {
+                        Button {
+                            AccountLinkingService.enqueueNameCandidate(for: item, in: modelContext)
+                            showingCreatorLink = true
+                        } label: {
+                            Label("关联到创作者", systemImage: "person.badge.plus")
+                        }
+                        .font(.caption)
+                    }
 
                     if let caption = item.caption, !caption.isEmpty {
                         Text(caption)
@@ -73,73 +89,12 @@ struct ItemDetailView: View {
                 Divider()
 
                 VStack(spacing: 10) {
-                    Button {
-                        showingTextLinkShare = true
-                    } label: {
-                        Label("分享文字 + 链接", systemImage: "square.and.arrow.up.on.square")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button {
-                        showingActivity = true
-                    } label: {
-                        Label("分享媒体文件 / 导出到备忘录", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        isSaving = true
-                        Task {
-                            await saveToPhotos()
-                            isSaving = false
-                        }
-                    } label: {
-                        if isSaving {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                        } else {
-                            Label("保存到相册", systemImage: "photo")
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isSaving)
-
-                    if item.needsRetry {
-                        Button {
-                            retryMedia()
-                        } label: {
-                            Label(item.needsAudioMux ? "修复无声" : "重试下载", systemImage: "arrow.triangle.2.circlepath")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-
-                        if let error = item.lastDownloadError {
-                            Text(error)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-
-                    if item.kindEnum == .video, let pageURL = item.pageURL {
-                        Button {
-                            Task { await reparse(pageURL: pageURL) }
-                        } label: {
-                            Label("重新解析并修复", systemImage: "arrow.triangle.2.circlepath.circle")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-
-                    Button(role: .destructive) {
-                        showingDelete = true
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
+                    shareTextLinkButton
+                    shareMediaButton
+                    saveToPhotosButton
+                    retrySection
+                    reparseSection
+                    deleteButton
                 }
             }
             .padding()
@@ -161,6 +116,12 @@ struct ItemDetailView: View {
         }
         .sheet(isPresented: $showingTextLinkShare) {
             ActivityView(items: SharePayload.textAndLinkItems(for: item))
+        }
+        .navigationDestination(for: Creator.self) { creator in
+            CreatorDetailView(creator: creator)
+        }
+        .sheet(isPresented: $showingCreatorLink) {
+            PostParseLinkView(candidateIDs: [], itemID: item.id)
         }
         .alert("确认删除", isPresented: $showingDelete) {
             Button("取消", role: .cancel) {}
@@ -202,6 +163,103 @@ struct ItemDetailView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var shareTextLinkButton: some View {
+        Button {
+            showingTextLinkShare = true
+        } label: {
+            Label("分享文字 + 链接", systemImage: "square.and.arrow.up.on.square")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+    }
+
+    private var shareMediaButton: some View {
+        Button {
+            showingActivity = true
+        } label: {
+            Label("分享媒体文件 / 导出到备忘录", systemImage: "square.and.arrow.up")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private var saveToPhotosButton: some View {
+        Button {
+            Task { await performSaveToPhotos() }
+        } label: {
+            saveToPhotosLabel
+        }
+        .buttonStyle(.bordered)
+        .disabled(isSaving)
+    }
+
+    @ViewBuilder
+    private var saveToPhotosLabel: some View {
+        if isSaving {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+        } else {
+            Label("保存到相册", systemImage: "photo")
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func performSaveToPhotos() async {
+        isSaving = true
+        defer { isSaving = false }
+        await saveToPhotos()
+    }
+
+    @ViewBuilder
+    private var retrySection: some View {
+        if item.needsRetry {
+            Button {
+                retryMedia()
+            } label: {
+                Label(
+                    item.needsAudioMux ? "修复无声" : "重试下载",
+                    systemImage: "arrow.triangle.2.circlepath"
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            downloadErrorSection
+        }
+    }
+
+    @ViewBuilder
+    private var reparseSection: some View {
+        if item.kindEnum == .video, let pageURL = item.pageURL {
+            Button {
+                Task { await reparse(pageURL: pageURL) }
+            } label: {
+                Label("重新解析并修复", systemImage: "arrow.triangle.2.circlepath.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) {
+            showingDelete = true
+        } label: {
+            Label("删除", systemImage: "trash")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    @ViewBuilder
+    private var downloadErrorSection: some View {
+        if let error = item.lastDownloadError, !error.isEmpty {
+            Text(verbatim: error)
+                .font(.caption)
+                .foregroundStyle(.red)
         }
     }
 

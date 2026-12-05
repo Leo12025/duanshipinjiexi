@@ -92,6 +92,12 @@ struct RootView: View {
         }
         .task {
             LibraryRepository.shared.purgeExpiredTrash(in: modelContext)
+            AccountLinkingService.purgeExpiredFeedback(in: modelContext)
+            let existingAccounts = (try? modelContext.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+            for account in existingAccounts where account.creator == nil {
+                CreatorRepository.ensure(for: account, in: modelContext)
+            }
+            CreatorMigrationService.runIfNeeded(in: modelContext)
             await NotificationService.shared.requestAuthorization()
             await login.refresh()
             checkClipboard()

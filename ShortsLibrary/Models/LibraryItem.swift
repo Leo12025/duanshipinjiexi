@@ -41,6 +41,12 @@ final class LibraryItem {
     var aiError: String?
     var aiUpdatedAt: Date?
 
+    var authorAccountID: UUID?
+    var authorMatchConfidence: Int?
+    var authorMatchSource: String?
+
+    var creator: Creator?
+
     @Relationship(deleteRule: .cascade)
     var files: [MediaFile] = []
 

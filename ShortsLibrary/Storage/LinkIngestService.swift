@@ -2,12 +2,18 @@ import Foundation
 import SwiftData
 
 enum IngestOutcome {
-    case created(LibraryItem)
-    case existing(LibraryItem)
+    case created(LibraryItem, [UUID])
+    case existing(LibraryItem, [UUID])
 
     var item: LibraryItem {
         switch self {
-        case .created(let item), .existing(let item): return item
+        case .created(let item, _), .existing(let item, _): return item
+        }
+    }
+
+    var pendingCandidateIDs: [UUID] {
+        switch self {
+        case .created(_, let ids), .existing(_, let ids): return ids
         }
     }
 
@@ -20,7 +26,7 @@ enum IngestOutcome {
         switch self {
         case .created:
             return "解析成功，任务已进入下载队列"
-        case .existing(let item):
+        case .existing(let item, _):
             return "「\(item.title)」已在资料库，元数据已更新"
         }
     }
@@ -88,8 +94,11 @@ enum LinkIngestService {
         item.updatedAt = Date()
         try? modelContext.save()
 
+        AccountLinkingService.autoLink(item: item, parsed: parsed, in: modelContext)
+        let pendingIDs = AccountLinkingService.pending(for: item.id, in: modelContext).map(\.id)
+
         MediaRetryService.enqueueRetry(item: item, in: modelContext)
-        return existed ? .existing(item) : .created(item)
+        return existed ? .existing(item, pendingIDs) : .created(item, pendingIDs)
     }
 
     static func redownload(item: LibraryItem, in modelContext: ModelContext) {

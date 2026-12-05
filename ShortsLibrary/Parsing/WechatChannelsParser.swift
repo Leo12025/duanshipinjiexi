@@ -23,6 +23,7 @@ struct WechatChannelsParser: PlatformParser {
         let (html, finalURL) = loaded
 
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
+        let authorIdentity = AuthorExtractor.extract(platform: .wechatChannels, html: html, url: finalURL)
         let feed = Self.extractFeedInfo(from: html)
         let sourceID = Self.extractSourceID(from: finalURL, html: html)
             ?? finalURL.lastPathComponent
@@ -54,7 +55,10 @@ struct WechatChannelsParser: PlatformParser {
             images: MediaQualityHeuristic.sortedImages(images),
             videos: videos,
             audioURL: audioURL,
-            needsAudioMux: audioURL != nil
+            needsAudioMux: audioURL != nil,
+            authorID: authorIdentity.userID,
+            authorUniqueID: authorIdentity.uniqueID,
+            authorProfileURL: authorIdentity.profileURL
         )
     }
 

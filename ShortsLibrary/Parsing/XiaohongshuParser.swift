@@ -16,6 +16,7 @@ struct XiaohongshuParser: PlatformParser {
         }
         let (html, finalURL) = loaded
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
+        let authorIdentity = AuthorExtractor.extract(platform: .xiaohongshu, html: html, url: finalURL)
         let page = extractPageData(from: html)
 
         guard let sourceId = extractSourceID(from: finalURL, html: html) else {
@@ -54,7 +55,10 @@ struct XiaohongshuParser: PlatformParser {
             livePhotoVideos: livePhotoVideos,
             videos: videos,
             audioURL: nil,
-            needsAudioMux: false
+            needsAudioMux: false,
+            authorID: authorIdentity.userID,
+            authorUniqueID: authorIdentity.uniqueID,
+            authorProfileURL: authorIdentity.profileURL
         )
     }
 

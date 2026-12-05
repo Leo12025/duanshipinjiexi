@@ -25,6 +25,7 @@ struct DouyinParser: PlatformParser {
         }
         let (html, finalURL) = loaded
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
+        let authorIdentity = AuthorExtractor.extract(platform: .douyin, html: html, url: finalURL)
         let pageSourceID = extractSourceID(from: finalURL, html: html)
         let detail = extractDetail(from: html, matching: pageSourceID)
 
@@ -112,7 +113,10 @@ struct DouyinParser: PlatformParser {
             images: images,
             videos: videos,
             audioURL: audioURL,
-            needsAudioMux: kind == .video && audioURL != nil
+            needsAudioMux: kind == .video && audioURL != nil,
+            authorID: authorIdentity.userID,
+            authorUniqueID: authorIdentity.uniqueID,
+            authorProfileURL: authorIdentity.profileURL
         )
     }
 

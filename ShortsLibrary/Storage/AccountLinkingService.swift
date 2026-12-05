@@ -1,0 +1,351 @@
+import Foundation
+import SwiftData
+
+struct AccountCandidate: Identifiable, Sendable {
+    let id: UUID
+    let platform: MediaSource
+    let platformUserId: String
+    let secUserId: String?
+    let uniqueID: String?
+    let displayName: String
+    let remark: String?
+    let profileURLString: String?
+    let avatarURLString: String?
+    let confidence: Int
+    let reason: String
+    let source: String
+    let itemID: UUID?
+
+    init(
+        id: UUID = UUID(),
+        platform: MediaSource,
+        platformUserId: String,
+        secUserId: String? = nil,
+        uniqueID: String? = nil,
+        displayName: String,
+        remark: String? = nil,
+        profileURLString: String? = nil,
+        avatarURLString: String? = nil,
+        confidence: Int,
+        reason: String,
+        source: String = "video",
+        itemID: UUID? = nil
+    ) {
+        self.id = id
+        self.platform = platform
+        self.platformUserId = platformUserId
+        self.secUserId = secUserId
+        self.uniqueID = uniqueID
+        self.displayName = displayName
+        self.remark = remark
+        self.profileURLString = profileURLString
+        self.avatarURLString = avatarURLString
+        self.confidence = min(100, max(0, confidence))
+        self.reason = reason
+        self.source = source
+        self.itemID = itemID
+    }
+
+    var dedupeKey: String { "\(platform.rawValue)::\(platformUserId)" }
+
+    var isNameOnly: Bool { source == "nameOnly" }
+
+    var isFromAI: Bool { source == "ai" }
+
+    init(_ pending: PendingAccountCandidate) {
+        self.init(
+            id: pending.id,
+            platform: pending.platformEnum,
+            platformUserId: pending.platformUserId,
+            secUserId: pending.secUserId,
+            uniqueID: pending.uniqueID,
+            displayName: pending.displayName,
+            remark: pending.remark,
+            profileURLString: pending.profileURLString,
+            avatarURLString: pending.avatarURLString,
+            confidence: pending.confidence,
+            reason: pending.reason,
+            source: pending.source,
+            itemID: pending.itemID
+        )
+    }
+}
+
+@MainActor
+enum AccountLinkingService {
+    static func candidates(from parsed: ParsedMedia) -> [AccountCandidate] {
+        guard let author = parsed.author, !author.isEmpty else { return [] }
+
+        let normalized = FollowSimilarity.normalizedName(author)
+        let nameOnly = "name:\(normalized.isEmpty ? author : normalized)"
+        let userID = parsed.authorID ?? parsed.authorUniqueID ?? nameOnly
+        let isNameOnly = parsed.authorID == nil && parsed.authorUniqueID == nil
+        let profile = parsed.authorProfileURL
+            ?? ProfileURLBuilder.canonicalURL(for: parsed.source, userID: parsed.authorID, uniqueID: parsed.authorUniqueID)
+
+        return [AccountCandidate(
+            platform: parsed.source,
+            platformUserId: userID,
+            secUserId: parsed.authorID,
+            uniqueID: parsed.authorUniqueID,
+            displayName: author,
+            profileURLString: profile?.absoluteString,
+            confidence: isNameOnly ? 30 : 90,
+            reason: isNameOnly ? "仅凭作者名称，未找到确定性账号 ID" : "从页面解析出作者 ID",
+            source: isNameOnly ? "nameOnly" : "video"
+        )]
+    }
+
+    @discardableResult
+    static func autoLink(item: LibraryItem, parsed: ParsedMedia, in context: ModelContext) -> Bool {
+        let candidates = candidates(from: parsed)
+        for candidate in candidates where !candidate.isNameOnly {
+            if let match = exactMatch(for: candidate, in: context) {
+                CreatorRepository.link(
+                    item: item,
+                    to: match.account,
+                    confidence: match.score,
+                    source: match.source,
+                    in: context
+                )
+                clearPending(for: item.id, in: context)
+                return true
+            }
+        }
+        enqueue(candidates, itemID: item.id, in: context)
+        return false
+    }
+
+    static func exactMatch(
+        for candidate: AccountCandidate,
+        in context: ModelContext
+    ) -> (account: FollowedAccount, score: Int, source: String)? {
+        guard !candidate.isNameOnly else { return nil }
+        let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        for account in accounts where account.platform == candidate.platform.rawValue {
+            if account.platformUserId == candidate.platformUserId {
+                return (account, 100, "exactID")
+            }
+            if let sec = candidate.secUserId, account.secUserId == sec {
+                return (account, 100, "secUserID")
+            }
+            if let unique = candidate.uniqueID, account.uniqueID == unique {
+                return (account, 95, "uniqueID")
+            }
+        }
+        return nil
+    }
+
+    static func suggestions(
+        for candidate: AccountCandidate,
+        in context: ModelContext
+    ) -> [AccountCandidate] {
+        let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        let probe = FollowedAccount(
+            platform: candidate.platform,
+            platformUserId: candidate.platformUserId,
+            secUserId: candidate.secUserId,
+            displayName: candidate.displayName,
+            remark: candidate.remark,
+            avatarURLString: candidate.avatarURLString,
+            profileURLString: candidate.profileURLString,
+            uniqueID: candidate.uniqueID,
+            source: candidate.isFromAI ? .ai : .profile
+        )
+
+        return accounts.compactMap { account in
+            guard !isSuppressed(candidate: candidate, creatorID: account.creator?.id, in: context) else { return nil }
+            guard let pair = FollowSimilarity.similarity(a: probe, b: account) else { return nil }
+            return AccountCandidate(
+                platform: account.platformEnum,
+                platformUserId: account.platformUserId,
+                secUserId: account.secUserId,
+                uniqueID: account.uniqueID,
+                displayName: account.displayName,
+                remark: account.remark,
+                profileURLString: account.profileURLString,
+                avatarURLString: account.avatarURLString,
+                confidence: pair.score,
+                reason: "本地相似：\(pair.reason)",
+                source: "localFuzzy",
+                itemID: candidate.itemID
+            )
+        }
+        .sorted { $0.confidence > $1.confidence }
+        .filter { $0.confidence >= 70 }
+    }
+
+    static func isSuppressed(
+        candidate: AccountCandidate,
+        creatorID: UUID? = nil,
+        in context: ModelContext
+    ) -> Bool {
+        let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
+        return feedbacks.contains { feedback in
+            guard feedback.isActive, feedback.candidateKey == candidate.dedupeKey else { return false }
+            if let itemID = candidate.itemID, let feedbackItem = feedback.itemID {
+                return feedbackItem == itemID
+            }
+            if let creatorID, let feedbackCreator = feedback.creatorID {
+                return feedbackCreator == creatorID
+            }
+            return feedback.itemID == nil && feedback.creatorID == nil
+        }
+    }
+
+    static func enqueueNameCandidate(for item: LibraryItem, in context: ModelContext) {
+        guard let author = item.author, !author.isEmpty else { return }
+        let normalized = FollowSimilarity.normalizedName(author)
+        let candidate = AccountCandidate(
+            platform: item.sourceEnum,
+            platformUserId: "name:\(normalized.isEmpty ? author : normalized)",
+            displayName: author,
+            confidence: 30,
+            reason: "来自本地内容的作者名称，未找到确定性账号 ID",
+            source: "nameOnly",
+            itemID: item.id
+        )
+        enqueue([candidate], itemID: item.id, in: context)
+    }
+
+    static func enqueue(
+        _ candidates: [AccountCandidate],
+        itemID: UUID?,
+        in context: ModelContext
+    ) {
+        let existing = pending(for: itemID, in: context)
+        for candidate in candidates {
+            guard !isSuppressed(candidate: candidate, in: context) else { continue }
+            if existing.contains(where: { $0.dedupeKey == candidate.dedupeKey }) { continue }
+            let pending = PendingAccountCandidate(
+                platform: candidate.platform,
+                platformUserId: candidate.platformUserId,
+                secUserId: candidate.secUserId,
+                uniqueID: candidate.uniqueID,
+                displayName: candidate.displayName,
+                remark: candidate.remark,
+                profileURLString: candidate.profileURLString,
+                avatarURLString: candidate.avatarURLString,
+                confidence: candidate.confidence,
+                reason: candidate.reason,
+                source: candidate.source,
+                itemID: itemID
+            )
+            context.insert(pending)
+        }
+        try? context.save()
+    }
+
+    static func pending(for itemID: UUID?, in context: ModelContext) -> [PendingAccountCandidate] {
+        let all = (try? context.fetch(FetchDescriptor<PendingAccountCandidate>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        ))) ?? []
+        return all.filter { $0.isPending && (itemID == nil || $0.itemID == itemID) }
+    }
+
+    @discardableResult
+    static func link(
+        candidate: AccountCandidate,
+        to item: LibraryItem,
+        in context: ModelContext
+    ) -> FollowedAccount {
+        let account = CreatorRepository.upsertAccount(from: candidate, in: context)
+        CreatorRepository.link(
+            item: item,
+            to: account,
+            confidence: candidate.confidence,
+            source: candidate.isFromAI ? "ai" : "manual",
+            in: context
+        )
+        resolvePending(candidate, in: context)
+        return account
+    }
+
+    @discardableResult
+    static func link(
+        candidate: AccountCandidate,
+        to account: FollowedAccount,
+        item: LibraryItem,
+        in context: ModelContext
+    ) -> FollowedAccount {
+        CreatorRepository.link(
+            item: item,
+            to: account,
+            confidence: candidate.confidence,
+            source: candidate.isFromAI ? "ai" : "manual",
+            in: context
+        )
+        resolvePending(candidate, in: context)
+        return account
+    }
+
+    @discardableResult
+    static func merge(
+        candidate: AccountCandidate,
+        into creator: Creator,
+        item: LibraryItem,
+        in context: ModelContext
+    ) -> Creator {
+        CreatorRepository.link(
+            item: item,
+            to: creator,
+            source: candidate.isFromAI ? "aiMerge" : "manualMerge",
+            in: context
+        )
+        if !candidate.isNameOnly {
+            let account = CreatorRepository.upsertAccount(from: candidate, in: context)
+            account.creator = creator
+            item.authorAccountID = account.id
+            item.authorMatchConfidence = candidate.confidence
+            item.authorMatchSource = candidate.isFromAI ? "aiMerge" : "manualMerge"
+        }
+        resolvePending(candidate, in: context)
+        return creator
+    }
+
+    static func recordNotLinked(
+        candidate: AccountCandidate,
+        creatorID: UUID? = nil,
+        reason: String = "不是同一人",
+        in context: ModelContext
+    ) {
+        let feedback = AccountLinkFeedback(
+            itemID: candidate.itemID,
+            candidateKey: candidate.dedupeKey,
+            creatorID: creatorID,
+            reason: reason
+        )
+        context.insert(feedback)
+        resolvePending(candidate, in: context)
+        try? context.save()
+    }
+
+    static func skip(candidate: AccountCandidate, in context: ModelContext) {
+        resolvePending(candidate, in: context)
+    }
+
+    static func resolvePending(_ candidate: AccountCandidate, in context: ModelContext) {
+        let all = (try? context.fetch(FetchDescriptor<PendingAccountCandidate>())) ?? []
+        for pending in all where pending.id == candidate.id || pending.dedupeKey == candidate.dedupeKey {
+            if candidate.itemID == nil || pending.itemID == candidate.itemID {
+                pending.status = "resolved"
+            }
+        }
+        try? context.save()
+    }
+
+    static func clearPending(for itemID: UUID, in context: ModelContext) {
+        for pending in pending(for: itemID, in: context) {
+            pending.status = "resolved"
+        }
+        try? context.save()
+    }
+
+    static func purgeExpiredFeedback(in context: ModelContext) {
+        let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
+        for feedback in feedbacks where !feedback.isActive {
+            context.delete(feedback)
+        }
+        try? context.save()
+    }
+}

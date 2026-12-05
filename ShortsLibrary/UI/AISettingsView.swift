@@ -9,6 +9,7 @@ struct AISettingsView: View {
     @AppStorage(AISettingsKey.customModel) private var customModel = ""
     @AppStorage(AISettingsKey.allowUpload) private var allowUpload = false
     @AppStorage(AISettingsKey.autoSummarize) private var autoSummarize = false
+    @AppStorage(AISettingsKey.accountAssistEnabled) private var accountAssistEnabled = false
     @AppStorage(AISettingsKey.frameCount) private var frameCount = 5
     @AppStorage(AISettingsKey.imageMaxSize) private var imageMaxSize = 1024
     @AppStorage(AISettingsKey.summaryLanguage) private var summaryLanguage = "简体中文"
@@ -66,6 +67,8 @@ struct AISettingsView: View {
                 Section {
                     Toggle("允许上传画面与文案", isOn: $allowUpload)
                     Toggle("下载完成后自动总结", isOn: $autoSummarize)
+                        .disabled(!allowUpload)
+                    Toggle("允许账号识别辅助", isOn: $accountAssistEnabled)
                         .disabled(!allowUpload)
                     Stepper(value: $frameCount, in: 1...12) {
                         Text("关键帧数量：\(frameCount)")
