@@ -1,4 +1,5 @@
 import XCTest
+import SwiftData
 @testable import ShortsLibrary
 
 final class CreatorTests: XCTestCase {
@@ -65,5 +66,213 @@ final class CreatorTests: XCTestCase {
             expiresAt: Date().addingTimeInterval(-60)
         )
         XCTAssertFalse(expired.isActive)
+    }
+}
+
+@MainActor
+final class CreatorLinkingTests: XCTestCase {
+    private func makeContext() throws -> ModelContext {
+        let schema = Schema([
+            Creator.self,
+            FollowedAccount.self,
+            LibraryItem.self,
+            MediaFile.self,
+            PendingAccountCandidate.self,
+            AccountLinkFeedback.self
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: ModelConfiguration(inMemory: true)
+        )
+        return ModelContext(container)
+    }
+
+    private func makeItem(context: ModelContext) -> LibraryItem {
+        let item = LibraryItem(
+            source: .douyin,
+            sourceId: UUID().uuidString,
+            kind: .video,
+            title: "测试视频",
+            author: "张三",
+            caption: nil,
+            pageURL: URL(string: "https://www.douyin.com/video/1")!
+        )
+        context.insert(item)
+        return item
+    }
+
+    func testNotLinkedSuppressionIsGlobalAndExpires() throws {
+        let context = try makeContext()
+        let item = makeItem(context: context)
+        let candidate = AccountCandidate(
+            platform: .douyin,
+            platformUserId: "uid-1",
+            displayName: "张三",
+            confidence: 90,
+            reason: "测试",
+            itemID: item.id
+        )
+
+        AccountLinkingService.recordNotLinked(candidate: candidate, in: context)
+
+        let anotherItem = makeItem(context: context)
+        let sameCreatorOnAnotherItem = AccountCandidate(
+            platform: .douyin,
+            platformUserId: candidate.platformUserId,
+            displayName: candidate.displayName,
+            confidence: 90,
+            reason: "测试",
+            itemID: anotherItem.id
+        )
+        XCTAssertTrue(AccountLinkingService.isSuppressed(candidate: sameCreatorOnAnotherItem, in: context))
+
+        let feedbacks = try context.fetch(FetchDescriptor<AccountLinkFeedback>())
+        XCTAssertEqual(feedbacks.count, 1)
+        XCTAssertNil(feedbacks.first?.itemID)
+        feedbacks.first?.expiresAt = Date().addingTimeInterval(-1)
+        XCTAssertFalse(AccountLinkingService.isSuppressed(candidate: sameCreatorOnAnotherItem, in: context))
+    }
+
+    func testRestoredV1BackupMigratesCreatorAndProfileURL() throws {
+        let context = try makeContext()
+        let now = ISO8601DateFormatter().string(from: Date())
+        let itemID = UUID().uuidString
+        let accountID = UUID().uuidString
+        let backup: [String: Any] = [
+            "version": 1,
+            "exportedAt": now,
+            "items": [[
+                "id": itemID,
+                "source": "douyin",
+                "sourceId": "video-1",
+                "kind": "video",
+                "title": "视频",
+                "author": "张三",
+                "pageURLString": "https://www.douyin.com/video/1",
+                "createdAt": now,
+                "updatedAt": now,
+                "isFavorite": false,
+                "isTrashed": false,
+                "sourceImageURLStrings": [],
+                "downloadFailed": false,
+                "files": []
+            ]],
+            "accounts": [[
+                "id": accountID,
+                "platform": "douyin",
+                "platformUserId": "uid1",
+                "displayName": "张三",
+                "source": "profile",
+                "syncedAt": now,
+                "createdAt": now,
+                "profileURLString": NSNull()
+            ]]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: backup)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("creator-migration-\(UUID().uuidString).json")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try LibraryBackup.restore(from: url, in: context)
+        CreatorMigrationService.runIfNeeded(in: context)
+
+        let items = try context.fetch(FetchDescriptor<LibraryItem>())
+        let accounts = try context.fetch(FetchDescriptor<FollowedAccount>())
+        XCTAssertNotNil(items.first?.creator)
+        XCTAssertEqual(
+            accounts.first?.profileURLString,
+            "https://www.douyin.com/user/uid1"
+        )
+    }
+
+    func testMergeKeepsAccountsAndItems() throws {
+        let context = try makeContext()
+        let source = Creator(name: "旧")
+        let target = Creator(name: "新")
+        context.insert(source)
+        context.insert(target)
+
+        let account = FollowedAccount(
+            platform: .douyin,
+            platformUserId: "uid-2",
+            displayName: "旧",
+            source: .profile
+        )
+        let item = makeItem(context: context)
+        account.creator = source
+        item.creator = source
+        context.insert(account)
+
+        CreatorRepository.merge(source, into: target, in: context)
+
+        XCTAssertEqual(target.accounts.count, 1)
+        XCTAssertEqual(target.items.count, 1)
+        XCTAssertTrue(target.aliases.contains("旧"))
+        XCTAssertEqual(account.creator?.id, target.id)
+        XCTAssertEqual(item.creator?.id, target.id)
+    }
+
+    func testNameOnlyCandidateCannotCreatePlatformAccount() throws {
+        let context = try makeContext()
+        let creator = Creator(name: "已有用户")
+        context.insert(creator)
+        let item = makeItem(context: context)
+        let candidate = AccountCandidate(
+            platform: .douyin,
+            platformUserId: "name:张三",
+            displayName: "张三",
+            confidence: 30,
+            reason: "仅凭名称",
+            source: "nameOnly",
+            itemID: item.id
+        )
+
+        let linked = AccountLinkingService.link(candidate: candidate, to: item, in: context)
+        XCTAssertNil(linked)
+
+        AccountLinkingService.merge(candidate: candidate, into: creator, item: item, in: context)
+        let accounts = try context.fetch(FetchDescriptor<FollowedAccount>())
+        XCTAssertTrue(accounts.isEmpty)
+        XCTAssertEqual(item.creator?.id, creator.id)
+    }
+
+    func testAIRejectsInvalidOrPlaceholderIDs() {
+        let candidate = AccountCandidate(
+            platform: .douyin,
+            platformUserId: "name:张三",
+            displayName: "张三",
+            confidence: 30,
+            reason: "仅凭名称",
+            source: "nameOnly"
+        )
+        let response = AccountResponse(accounts: [
+            AccountSuggestion(
+                platform: "douyin",
+                platformUserId: "bad id!",
+                displayName: "张三",
+                confidence: 99,
+                evidence: "非法 ID"
+            ),
+            AccountSuggestion(
+                platform: "douyin",
+                platformUserId: "name:张三",
+                displayName: "张三",
+                confidence: 99,
+                evidence: "名称占位符"
+            ),
+            AccountSuggestion(
+                platform: "douyin",
+                platformUserId: "valid_uid",
+                displayName: "张三",
+                confidence: 99,
+                evidence: "有效 ID"
+            )
+        ])
+
+        let results = AIAccountAssistant.sanitizedAccounts(from: response, candidate: candidate)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results.first?.platformUserId, "valid_uid")
+        XCTAssertLessThanOrEqual(results.first?.confidence ?? 101, 80)
     }
 }

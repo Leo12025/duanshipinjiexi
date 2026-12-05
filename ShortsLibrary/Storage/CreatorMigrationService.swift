@@ -3,11 +3,20 @@ import SwiftData
 
 @MainActor
 enum CreatorMigrationService {
-    private static let migrationKey = "shorts.creator.migration.v1Done"
-
     static func runIfNeeded(in context: ModelContext) {
-        guard !UserDefaults.standard.bool(forKey: migrationKey) else { return }
-        defer { UserDefaults.standard.set(true, forKey: migrationKey) }
+        let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
+        for account in accounts {
+            if account.creator == nil {
+                CreatorRepository.ensure(for: account, in: context)
+            }
+            if (account.profileURLString ?? "").isEmpty {
+                account.profileURLString = ProfileURLBuilder.canonicalURL(
+                    for: account.platformEnum,
+                    userID: account.platformUserId,
+                    uniqueID: account.uniqueID
+                )?.absoluteString
+            }
+        }
 
         let predicate = #Predicate<LibraryItem> { item in
             !item.isTrashed && item.creator == nil && item.author != nil

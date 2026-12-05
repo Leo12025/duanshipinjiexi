@@ -12,6 +12,7 @@ struct PostParseLinkView: View {
     @State private var mergeCandidate: AccountCandidate?
     @State private var showingMerge = false
     @State private var aiResults: [AccountCandidate] = []
+    @State private var localSuggestions: [AccountCandidate] = []
     @State private var aiMessage: String?
     @State private var isThinking = false
     @State private var toast: String?
@@ -36,6 +37,35 @@ struct PostParseLinkView: View {
                     Text("作者候选")
                 } footer: {
                     Text("精确 ID 命中会自动关联；这里只处理名称或头像相似等需要确认的候选。")
+                }
+
+                if !localSuggestions.isEmpty {
+                    Section("本地相似账号") {
+                        ForEach(localSuggestions) { candidate in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(candidate.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("\(candidate.platform.displayName) · \(candidate.platformUserId)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(candidate.reason)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 8) {
+                                    Button("关联到此账号") { link(candidate) }
+                                        .buttonStyle(.borderedProminent)
+                                        .font(.caption)
+                                    Button("不是同一人") {
+                                        AccountLinkingService.recordNotLinked(candidate: candidate, in: modelContext)
+                                        localSuggestions.removeAll { $0.dedupeKey == candidate.dedupeKey }
+                                    }
+                                    .font(.caption)
+                                }
+                            }
+                        }
+                    } footer: {
+                        Text("按昵称、头像和备注在本地账号中查找，置信度达到 70% 才会列出；不会自动关联。")
+                    }
                 }
 
                 if !aiResults.isEmpty {
@@ -91,7 +121,10 @@ struct PostParseLinkView: View {
             } message: {
                 Text(toast ?? "")
             }
-            .onAppear(perform: reload)
+            .task {
+                reload()
+                await loadLocalSuggestions()
+            }
         }
     }
 
@@ -137,7 +170,7 @@ struct PostParseLinkView: View {
                 }
                 .buttonStyle(.bordered)
                 .font(.caption)
-                .disabled(isThinking || !AISettings.accountAssistEnabled)
+                .disabled(isThinking || !AISettings.accountAssistEnabled || !AISettings.allowUpload)
             }
             HStack(spacing: 8) {
                 Button("不是同一人") {
@@ -167,6 +200,22 @@ struct PostParseLinkView: View {
         }
     }
 
+    private func loadLocalSuggestions() async {
+        var best: [String: AccountCandidate] = [:]
+        for pending in candidates {
+            let results = await AccountLinkingService.suggestions(
+                for: AccountCandidate(pending),
+                in: modelContext
+            )
+            for result in results {
+                let key = result.dedupeKey
+                if let existing = best[key], existing.confidence >= result.confidence { continue }
+                best[key] = result
+            }
+        }
+        localSuggestions = best.values.sorted { $0.confidence > $1.confidence }
+    }
+
     private func item(for candidate: AccountCandidate) -> LibraryItem? {
         guard let id = candidate.itemID else { return nil }
         let predicate = #Predicate<LibraryItem> { $0.id == id }
@@ -178,7 +227,10 @@ struct PostParseLinkView: View {
             toast = "找不到对应的本地视频"
             return
         }
-        AccountLinkingService.link(candidate: candidate, to: item, in: modelContext)
+        guard AccountLinkingService.link(candidate: candidate, to: item, in: modelContext) != nil else {
+            toast = "仅凭名称不能新建平台账号，请合并到已有用户"
+            return
+        }
         reload()
         dismiss()
     }

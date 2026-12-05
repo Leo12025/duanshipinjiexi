@@ -41,28 +41,42 @@ enum AIAccountAssistant {
             messages: messages
         )
         let response = try parseResponse(raw)
-        return response.accounts.compactMap { item in
-            guard let platform = MediaSource(rawValue: item.platform),
-                  !item.platformUserId.isEmpty,
-                  !item.displayName.isEmpty else { return nil }
-            if let urlString = item.profileURL, !urlString.isEmpty,
+        return Self.sanitizedAccounts(from: response, candidate: candidate)
+    }
+
+    static func sanitizedAccounts(
+        from response: AccountResponse,
+        candidate: AccountCandidate
+    ) -> [AccountCandidate] {
+        response.accounts.compactMap { item in
+            guard let platform = MediaSource(rawValue: item.platform) else { return nil }
+            let userID = Self.trimmed(item.platformUserId, limit: 100) ?? ""
+            let displayName = Self.trimmed(item.displayName, limit: 80) ?? ""
+            guard ProfileURLBuilder.isValidID(userID), !displayName.isEmpty else { return nil }
+            if candidate.isNameOnly, userID == candidate.platformUserId { return nil }
+
+            if let urlString = Self.trimmed(item.profileURL, limit: 500),
                let url = URL(string: urlString),
                !ProfileURLBuilder.isAllowed(url, for: platform) {
                 return nil
             }
+
             let clamped = min(100, max(0, item.confidence))
-            let sameID = item.platformUserId == candidate.platformUserId
+            let sameID = !candidate.isNameOnly && userID == candidate.platformUserId
             let confidence = sameID ? min(95, max(90, clamped)) : clamped * 4 / 5
+            let uniqueID = Self.trimmed(item.uniqueID, limit: 80)
+                .flatMap { ProfileURLBuilder.isValidID($0) ? $0 : nil }
+
             return AccountCandidate(
                 platform: platform,
-                platformUserId: item.platformUserId,
-                secUserId: platform == .douyin ? item.platformUserId : nil,
-                uniqueID: item.uniqueID?.isEmpty == true ? nil : item.uniqueID,
-                displayName: item.displayName,
-                remark: item.remark?.isEmpty == true ? nil : item.remark,
-                profileURLString: item.profileURL,
+                platformUserId: userID,
+                secUserId: platform == .douyin ? userID : nil,
+                uniqueID: uniqueID,
+                displayName: displayName,
+                remark: Self.trimmed(item.remark, limit: 200),
+                profileURLString: Self.trimmed(item.profileURL, limit: 500),
                 confidence: confidence,
-                reason: "AI 判断：\(item.evidence.isEmpty ? "无说明" : item.evidence)",
+                reason: "AI 判断：\(Self.trimmed(item.evidence, limit: 120) ?? "无说明")",
                 source: "ai",
                 itemID: candidate.itemID
             )
@@ -100,6 +114,13 @@ enum AIAccountAssistant {
         return response.remark.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static func trimmed(_ value: String?, limit: Int) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(limit))
+    }
+
     private static func parseResponse(_ raw: String) throws -> AccountResponse {
         guard let data = jsonData(from: raw),
               let response = try? JSONDecoder().decode(AccountResponse.self, from: data) else {
@@ -127,11 +148,11 @@ enum AIAccountAssistant {
     }
 }
 
-private struct AccountResponse: Codable {
+struct AccountResponse: Codable {
     var accounts: [AccountSuggestion] = []
 }
 
-private struct AccountSuggestion: Codable {
+struct AccountSuggestion: Codable {
     var platform: String = ""
     var platformUserId: String = ""
     var uniqueID: String? = nil

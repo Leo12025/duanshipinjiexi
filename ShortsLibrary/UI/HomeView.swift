@@ -159,8 +159,11 @@ struct HomeView: View {
                     Task { await ingest() }
                 } label: {
                     if isParsing {
-                        ProgressView()
-                            .frame(width: 18, height: 18)
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .frame(width: 18, height: 18)
+                            Text("解析中…")
+                        }
                     } else {
                         Label("解析并入队", systemImage: "arrow.right.circle.fill")
                     }
@@ -308,14 +311,18 @@ struct HomeView: View {
         guard !textToParse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
         isParsing = true
-        parseMessage = nil
+        parseMessage = "正在解析链接…"
         parseFailed = false
         existingItem = nil
         loginRequiredPlatform = nil
         defer { isParsing = false }
 
         do {
-            let outcome = try await LinkIngestService.ingest(text: textToParse, modelContext: modelContext)
+            let outcome = try await LinkIngestService.ingest(
+                text: textToParse,
+                modelContext: modelContext,
+                onStage: { parseMessage = $0 }
+            )
             parseMessage = outcome.message
             existingItem = outcome.isNew ? nil : outcome.item
             postParseIDs = outcome.pendingCandidateIDs

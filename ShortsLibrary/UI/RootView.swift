@@ -17,6 +17,7 @@ struct RootView: View {
     @State private var loginPlatform: PlatformLogin?
     @State private var alertMessage: String?
     @State private var toastMessage: String?
+    @State private var ingestStage: String?
     @State private var detectedLink: URL?
     @State private var detectedPlatform = ""
 
@@ -42,6 +43,20 @@ struct RootView: View {
                 .tag(2)
         }
         .tint(.accentColor)
+        .overlay(alignment: .top) {
+            if let ingestStage {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(ingestStage)
+                        .font(.subheadline.weight(.medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         .overlay(alignment: .bottom) {
             if let toastMessage {
                 Text(toastMessage)
@@ -56,6 +71,7 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: ingestStage)
         .animation(.easeInOut(duration: 0.2), value: toastMessage)
         .task(id: toastMessage) {
             guard toastMessage != nil else { return }
@@ -93,10 +109,6 @@ struct RootView: View {
         .task {
             LibraryRepository.shared.purgeExpiredTrash(in: modelContext)
             AccountLinkingService.purgeExpiredFeedback(in: modelContext)
-            let existingAccounts = (try? modelContext.fetch(FetchDescriptor<FollowedAccount>())) ?? []
-            for account in existingAccounts where account.creator == nil {
-                CreatorRepository.ensure(for: account, in: modelContext)
-            }
             CreatorMigrationService.runIfNeeded(in: modelContext)
             await NotificationService.shared.requestAuthorization()
             await login.refresh()
@@ -126,11 +138,17 @@ struct RootView: View {
     }
 
     private func ingestDirectly(url: URL) async {
-        toastMessage = "正在解析链接…"
+        ingestStage = "正在解析链接…"
         do {
-            let outcome = try await LinkIngestService.ingest(url: url, modelContext: modelContext)
+            let outcome = try await LinkIngestService.ingest(
+                url: url,
+                modelContext: modelContext,
+                onStage: { ingestStage = $0 }
+            )
+            ingestStage = nil
             toastMessage = outcome.message
         } catch {
+            ingestStage = nil
             toastMessage = error.localizedDescription
         }
     }

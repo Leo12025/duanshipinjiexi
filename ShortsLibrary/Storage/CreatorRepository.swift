@@ -148,10 +148,39 @@ enum CreatorRepository {
         target.addAlias(source.name)
         for alias in source.aliases { target.addAlias(alias) }
 
-        for account in source.accounts { account.creator = target }
-        for item in source.items { item.creator = target }
+        let accounts = source.accounts
+        let items = source.items
+        for account in accounts { account.creator = target }
+        for item in items { item.creator = target }
         target.updatedAt = Date()
         context.delete(source)
         return target
+    }
+
+    @discardableResult
+    static func split(account: FollowedAccount, from creator: Creator, in context: ModelContext) -> Creator {
+        guard account.creator?.id == creator.id else { return account.creator ?? creator }
+        let separated = Creator(name: account.displayName, note: nil)
+        context.insert(separated)
+        account.creator = separated
+        separated.updatedAt = Date()
+        creator.updatedAt = Date()
+
+        let items = (try? context.fetch(FetchDescriptor<LibraryItem>())) ?? []
+        for item in items where item.authorAccountID == account.id {
+            item.creator = separated
+            item.updatedAt = Date()
+        }
+        return separated
+    }
+
+    static func unlink(item: LibraryItem, from creator: Creator, in context: ModelContext) {
+        guard item.creator?.id == creator.id else { return }
+        item.creator = nil
+        item.authorAccountID = nil
+        item.authorMatchConfidence = nil
+        item.authorMatchSource = "unlinked"
+        item.updatedAt = Date()
+        creator.updatedAt = Date()
     }
 }

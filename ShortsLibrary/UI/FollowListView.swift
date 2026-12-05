@@ -22,6 +22,7 @@ struct FollowListView: View {
     @State private var showingCandidates = false
     @State private var message: String?
     @State private var isSyncing = false
+    @State private var duplicatePairs: [DuplicatePair] = []
 
     private var pendingCount: Int {
         pendingCandidates.filter(\.isPending).count
@@ -45,8 +46,8 @@ struct FollowListView: View {
         }
     }
 
-    private var duplicates: [DuplicatePair] {
-        FollowSimilarity.detect(among: accounts)
+    private func refreshDuplicates() {
+        duplicatePairs = FollowSimilarity.detect(among: accounts)
     }
 
     var body: some View {
@@ -88,9 +89,15 @@ struct FollowListView: View {
                         Label("手动导入 / 添加", systemImage: "plus.square.on.square")
                     }
                     Button {
+                        refreshDuplicates()
                         showingDuplicates = true
                     } label: {
-                        Label("重复 / 相似查询（\(duplicates.count)）", systemImage: "person.2.badge.gearshape")
+                        Label(
+                            duplicatePairs.isEmpty
+                                ? "重复 / 相似查询"
+                                : "重复 / 相似查询（\(duplicatePairs.count)）",
+                            systemImage: "person.2.badge.gearshape"
+                        )
                     }
                     if pendingCount > 0 {
                         Button {
@@ -115,7 +122,7 @@ struct FollowListView: View {
                 CreatorDetailView(creator: creator)
             }
             .sheet(isPresented: $showingDuplicates) {
-                DuplicateListView(pairs: duplicates)
+                DuplicateListView(pairs: duplicatePairs)
             }
             .sheet(isPresented: $showingImport) {
                 FollowImportView()

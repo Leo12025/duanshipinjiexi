@@ -81,25 +81,31 @@ enum FollowSimilarity {
     }
 
     static func avatarHash(from url: URL) async -> String? {
-        guard let data = try? Data(contentsOf: url),
-              let image = UIImage(data: data),
-              let cg = image.cgImage else { return nil }
-        let size = CGSize(width: 8, height: 8)
-        UIGraphicsBeginImageContext(size)
-        defer { UIGraphicsEndImageContext() }
-        guard let context = UIGraphicsGetCurrentContext() else { return nil }
-        context.draw(cg, in: CGRect(origin: .zero, size: size))
-        guard let resized = UIGraphicsGetImageFromCurrentImageContext()?.cgImage,
-              let raw = resized.dataProvider?.data,
-              let pointer = CFDataGetBytePtr(raw) else { return nil }
-
-        var grays: [UInt8] = []
-        for index in 0..<(8 * 8) {
-            let offset = index * 4
-            grays.append((pointer[offset] * 30 + pointer[offset + 1] * 59 + pointer[offset + 2] * 11) / 100)
+        let data: Data
+        do {
+            (data, _) = try await URLSession.shared.data(from: url)
+        } catch {
+            return nil
         }
-        let average = grays.reduce(0) { $0 + Int($1) } / grays.count
-        return String(grays.map { $0 > UInt8(average) ? "1" : "0" })
+        return await MainActor.run {
+            guard let image = UIImage(data: data), let cg = image.cgImage else { return nil }
+            let size = CGSize(width: 8, height: 8)
+            UIGraphicsBeginImageContext(size)
+            defer { UIGraphicsEndImageContext() }
+            guard let context = UIGraphicsGetCurrentContext() else { return nil }
+            context.draw(cg, in: CGRect(origin: .zero, size: size))
+            guard let resized = UIGraphicsGetImageFromCurrentImageContext()?.cgImage,
+                  let raw = resized.dataProvider?.data,
+                  let pointer = CFDataGetBytePtr(raw) else { return nil }
+
+            var grays: [UInt8] = []
+            for index in 0..<(8 * 8) {
+                let offset = index * 4
+                grays.append((pointer[offset] * 30 + pointer[offset + 1] * 59 + pointer[offset + 2] * 11) / 100)
+            }
+            let average = grays.reduce(0) { $0 + Int($1) } / grays.count
+            return String(grays.map { $0 > UInt8(average) ? "1" : "0" })
+        }
     }
 
     private static func pair(

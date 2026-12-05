@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct CreatorDetailView: View {
     @Environment(\.modelContext) private var modelContext
@@ -8,6 +9,8 @@ struct CreatorDetailView: View {
     @Query(sort: \LibraryItem.createdAt, order: .reverse) private var allItems: [LibraryItem]
 
     @State private var editingAccount: FollowedAccount?
+    @State private var splitAccount: FollowedAccount?
+    @State private var isRefreshing = false
     @State private var aiRemark: String?
     @State private var toast: String?
 
@@ -53,10 +56,22 @@ struct CreatorDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
                         HStack(spacing: 12) {
-                            if let url = account.profileURL {
+                            if let url = canonicalURL(for: account) {
                                 Link("打开主页", destination: url)
                                     .font(.caption)
+                                Button("复制") {
+                                    UIPasteboard.general.string = url.absoluteString
+                                    toast = "主页链接已复制"
+                                }
+                                .font(.caption)
+                                Button("刷新") {
+                                    Task { await refresh(account) }
+                                }
+                                .font(.caption)
+                                .disabled(isRefreshing)
                             }
+                            Button("移出创作者") { splitAccount = account }
+                                .font(.caption)
                             Button("编辑") { editingAccount = account }
                                 .font(.caption)
                         }
@@ -71,15 +86,27 @@ struct CreatorDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(items) { item in
-                        NavigationLink(value: item) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title)
-                                    .font(.subheadline)
-                                    .lineLimit(2)
-                                Text("\(item.sourceEnum.displayName) · \(item.kindEnum.displayName)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            NavigationLink(value: item) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title)
+                                        .font(.subheadline)
+                                        .lineLimit(2)
+                                    Text("\(item.sourceEnum.displayName) · \(item.kindEnum.displayName)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            Button {
+                                CreatorRepository.unlink(item: item, from: creator, in: modelContext)
+                                try? modelContext.save()
+                                toast = "已取消与该创作者的关联，本地内容已保留"
+                            } label: {
+                                Image(systemName: "link.badge.xmark")
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .accessibilityLabel("取消关联")
                         }
                     }
                 }
@@ -89,9 +116,9 @@ struct CreatorDetailView: View {
                 Button("AI 补充备注") {
                     Task { await generateRemark() }
                 }
-                .disabled(!AISettings.accountAssistEnabled)
-                if !AISettings.accountAssistEnabled {
-                    Text("需先在「我的」→「AI 解析设置」中开启账号识别辅助")
+                .disabled(!AISettings.accountAssistEnabled || !AISettings.allowUpload)
+                if !AISettings.accountAssistEnabled || !AISettings.allowUpload {
+                    Text("需先在「我的」→「AI 解析设置」中开启账号识别辅助并允许上传")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -126,7 +153,63 @@ struct CreatorDetailView: View {
         } message: {
             Text(toast ?? "")
         }
+        .confirmationDialog("移出创作者？", isPresented: Binding(
+            get: { splitAccount != nil },
+            set: { if !$0 { splitAccount = nil } }
+        ), titleVisibility: .visible) {
+            Button("移出并新建创作者", role: .destructive) {
+                if let splitAccount {
+                    let separated = CreatorRepository.split(account: splitAccount, from: creator, in: modelContext)
+                    try? modelContext.save()
+                    toast = "已拆分到「\(separated.name)」"
+                    self.splitAccount = nil
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("该账号及通过它关联的视频会移动到一个新的创作者，原创作者会保留其他账号与资料。")
+        }
+        .task { refreshStoredProfileURLs() }
         .onDisappear { try? modelContext.save() }
+    }
+
+    private func canonicalURL(for account: FollowedAccount) -> URL? {
+        if let url = ProfileURLBuilder.canonicalURL(
+            for: account.platformEnum,
+            userID: account.platformUserId,
+            uniqueID: account.uniqueID
+        ) {
+            return url
+        }
+        guard let stored = account.profileURL,
+              ProfileURLBuilder.isAllowed(stored, for: account.platformEnum) else { return nil }
+        return stored
+    }
+
+    private func refreshStoredProfileURLs() {
+        for account in creator.accounts {
+            guard let url = canonicalURL(for: account),
+                  account.profileURLString != url.absoluteString else { continue }
+            account.profileURLString = url.absoluteString
+        }
+        try? modelContext.save()
+    }
+
+    private func refresh(_ account: FollowedAccount) async {
+        guard let url = canonicalURL(for: account) else {
+            toast = "缺少可用的主页 ID，请先编辑账号"
+            return
+        }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            let updated = try await FollowProfileService.ingest(url: url, in: modelContext)
+            if updated.creator == nil { updated.creator = creator }
+            try? modelContext.save()
+            toast = "主页资料已刷新"
+        } catch {
+            toast = error.localizedDescription
+        }
     }
 
     private func generateRemark() async {

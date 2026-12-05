@@ -91,7 +91,7 @@ struct AISettingsView: View {
                 } header: {
                     Text("解析设置")
                 } footer: {
-                    Text("开启上传后，标题、平台文案、封面和关键帧会发送到所选服务商。API Key 仅保存在本机 Keychain，不会写入资料库备份。")
+                    Text("开启上传后，标题、平台文案、封面和关键帧会发送到所选服务商；开启账号识别辅助时，还会发送创作者名称、别名、本地备注及解析出的账号 ID。API Key 仅保存在本机 Keychain，不会写入资料库备份。")
                 }
 
                 Section {

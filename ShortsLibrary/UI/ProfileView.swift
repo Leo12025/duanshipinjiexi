@@ -333,6 +333,7 @@ struct ProfileView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
                 let count = try LibraryBackup.restore(from: url, in: modelContext)
+                CreatorMigrationService.runIfNeeded(in: modelContext)
                 alertMessage = "已恢复 \(count) 条记录"
             } catch {
                 alertMessage = error.localizedDescription

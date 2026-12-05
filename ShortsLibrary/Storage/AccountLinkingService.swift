@@ -139,7 +139,7 @@ enum AccountLinkingService {
     static func suggestions(
         for candidate: AccountCandidate,
         in context: ModelContext
-    ) -> [AccountCandidate] {
+    ) async -> [AccountCandidate] {
         let accounts = (try? context.fetch(FetchDescriptor<FollowedAccount>())) ?? []
         let probe = FollowedAccount(
             platform: candidate.platform,
@@ -152,6 +152,12 @@ enum AccountLinkingService {
             uniqueID: candidate.uniqueID,
             source: candidate.isFromAI ? .ai : .profile
         )
+
+        if let avatar = candidate.avatarURLString,
+           let url = URL(string: avatar),
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            probe.avatarPHash = await FollowSimilarity.avatarHash(from: url)
+        }
 
         return accounts.compactMap { account in
             guard !isSuppressed(candidate: candidate, creatorID: account.creator?.id, in: context) else { return nil }
@@ -182,14 +188,7 @@ enum AccountLinkingService {
     ) -> Bool {
         let feedbacks = (try? context.fetch(FetchDescriptor<AccountLinkFeedback>())) ?? []
         return feedbacks.contains { feedback in
-            guard feedback.isActive, feedback.candidateKey == candidate.dedupeKey else { return false }
-            if let itemID = candidate.itemID, let feedbackItem = feedback.itemID {
-                return feedbackItem == itemID
-            }
-            if let creatorID, let feedbackCreator = feedback.creatorID {
-                return feedbackCreator == creatorID
-            }
-            return feedback.itemID == nil && feedback.creatorID == nil
+            feedback.isActive && feedback.candidateKey == candidate.dedupeKey
         }
     }
 
@@ -248,7 +247,8 @@ enum AccountLinkingService {
         candidate: AccountCandidate,
         to item: LibraryItem,
         in context: ModelContext
-    ) -> FollowedAccount {
+    ) -> FollowedAccount? {
+        guard !candidate.isNameOnly else { return nil }
         let account = CreatorRepository.upsertAccount(from: candidate, in: context)
         CreatorRepository.link(
             item: item,
@@ -305,18 +305,15 @@ enum AccountLinkingService {
 
     static func recordNotLinked(
         candidate: AccountCandidate,
-        creatorID: UUID? = nil,
         reason: String = "不是同一人",
         in context: ModelContext
     ) {
         let feedback = AccountLinkFeedback(
-            itemID: candidate.itemID,
             candidateKey: candidate.dedupeKey,
-            creatorID: creatorID,
             reason: reason
         )
         context.insert(feedback)
-        resolvePending(candidate, in: context)
+        resolvePendingGlobally(candidate, in: context)
         try? context.save()
     }
 
@@ -330,6 +327,14 @@ enum AccountLinkingService {
             if candidate.itemID == nil || pending.itemID == candidate.itemID {
                 pending.status = "resolved"
             }
+        }
+        try? context.save()
+    }
+
+    static func resolvePendingGlobally(_ candidate: AccountCandidate, in context: ModelContext) {
+        let all = (try? context.fetch(FetchDescriptor<PendingAccountCandidate>())) ?? []
+        for pending in all where pending.dedupeKey == candidate.dedupeKey {
+            pending.status = "resolved"
         }
         try? context.save()
     }

@@ -43,31 +43,46 @@ enum LinkIngestService {
     }
 
     @discardableResult
-    static func ingest(text: String, modelContext: ModelContext) async throws -> IngestOutcome {
+    static func ingest(
+        text: String,
+        modelContext: ModelContext,
+        onStage: ((String) -> Void)? = nil
+    ) async throws -> IngestOutcome {
+        onStage?("正在识别链接…")
         guard let url = LinkExtractor.firstURL(in: text) else {
             throw AppError.invalidLink
         }
-        return try await ingest(url: url, modelContext: modelContext)
+        return try await ingest(url: url, modelContext: modelContext, onStage: onStage)
     }
 
     @discardableResult
-    static func ingest(url: URL, modelContext: ModelContext) async throws -> IngestOutcome {
+    static func ingest(
+        url: URL,
+        modelContext: ModelContext,
+        onStage: ((String) -> Void)? = nil
+    ) async throws -> IngestOutcome {
+        onStage?("正在解析链接…")
         let key = url.absoluteString
         if let task = inFlight[key] {
             return try await task.value
         }
         let task = Task {
-            try await ingestUncached(url: url, modelContext: modelContext)
+            try await ingestUncached(url: url, modelContext: modelContext, onStage: onStage)
         }
         inFlight[key] = task
         defer { inFlight[key] = nil }
         return try await task.value
     }
 
-    private static func ingestUncached(url: URL, modelContext: ModelContext) async throws -> IngestOutcome {
+    private static func ingestUncached(
+        url: URL,
+        modelContext: ModelContext,
+        onStage: ((String) -> Void)?
+    ) async throws -> IngestOutcome {
         guard let parser = ParserRegistry.parser(for: url) else {
             throw AppError.unsupportedPlatform(url.host() ?? "未知")
         }
+        onStage?("已识别 \(parser.source.displayName) 链接，正在准备解析…")
 
         let loggedIn = await LoginSessionManager.shared.isLoggedIn(for: url)
         let parsed: ParsedMedia
@@ -76,6 +91,7 @@ enum LinkIngestService {
         } else if ParseCache.hasRecentFailure(for: url, loggedIn: loggedIn) {
             throw AppError.platformChanged(parser.source.displayName)
         } else {
+            onStage?("正在读取页面信息…")
             do {
                 parsed = try await parser.parse(url: url)
                 ParseCache.store(parsed, for: url, loggedIn: loggedIn)
@@ -84,6 +100,7 @@ enum LinkIngestService {
                 throw error
             }
         }
+        onStage?("正在保存资料并匹配作者…")
         let existed = LibraryRepository.shared.existingItem(
             source: parsed.source,
             sourceId: parsed.sourceId,
@@ -97,6 +114,7 @@ enum LinkIngestService {
         AccountLinkingService.autoLink(item: item, parsed: parsed, in: modelContext)
         let pendingIDs = AccountLinkingService.pending(for: item.id, in: modelContext).map(\.id)
 
+        onStage?("正在加入下载队列…")
         MediaRetryService.enqueueRetry(item: item, in: modelContext)
         return existed ? .existing(item, pendingIDs) : .created(item, pendingIDs)
     }

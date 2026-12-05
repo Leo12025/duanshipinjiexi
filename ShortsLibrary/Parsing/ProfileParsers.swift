@@ -99,8 +99,7 @@ struct ConfiguredProfileParser: ProfilePlatformParser {
     }
 
     private func decodeJSONString(_ raw: String) -> String {
-        let escaped = raw.replacingOccurrences(of: "\\", with: "\\\\")
-        guard let data = "\"\(escaped)\"".data(using: .utf8),
+        guard let data = "\"\(raw)\"".data(using: .utf8),
               let value = try? JSONDecoder().decode(String.self, from: data) else { return raw }
         return value
     }

@@ -11,6 +11,7 @@ struct AddLinkView: View {
 
     @State private var text = ""
     @State private var isWorking = false
+    @State private var stageMessage: String?
     @State private var errorMessage: String?
 
     private var detectedPlatform: String? {
@@ -46,7 +47,7 @@ struct AddLinkView: View {
                     Section {
                         HStack {
                             ProgressView()
-                            Text("正在解析公开页面…")
+                            Text(stageMessage ?? "正在解析公开页面…")
                         }
                     }
                 }
@@ -91,10 +92,19 @@ struct AddLinkView: View {
 
     private func submit() async {
         isWorking = true
-        defer { isWorking = false }
+        stageMessage = "正在解析链接…"
+        errorMessage = nil
+        defer {
+            isWorking = false
+            stageMessage = nil
+        }
 
         do {
-            try await LinkIngestService.ingest(text: text, modelContext: modelContext)
+            try await LinkIngestService.ingest(
+                text: text,
+                modelContext: modelContext,
+                onStage: { stageMessage = $0 }
+            )
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
