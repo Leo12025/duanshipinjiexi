@@ -104,7 +104,7 @@ struct CreatorListView: View {
                         showingFollows = true
                     } label: {
                         Image(systemName: "person.2.badge.gearshape")
-                            .accessibilityLabel("关注列表")
+                            .accessibilityLabel("创作者")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {

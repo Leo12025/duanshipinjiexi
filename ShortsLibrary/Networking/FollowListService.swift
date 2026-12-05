@@ -25,7 +25,7 @@ enum FollowListService {
         }
 
         guard !drafts.isEmpty else {
-            throw AppError.parsingFailed("未从页面中读取到关注账号，请确认已登录并打开关注列表")
+            throw AppError.parsingFailed("未从页面中读取到平台账号，请确认已登录并打开账号列表")
         }
         let count = await FollowListRepository.upsert(drafts: drafts, platform: platform, source: source, in: context)
         return "已同步 \(drafts.count) 个关注，新增 \(count) 个"

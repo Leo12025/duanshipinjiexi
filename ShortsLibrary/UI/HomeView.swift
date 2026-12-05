@@ -12,33 +12,72 @@ struct HomeView: View {
     @Query(sort: \LibraryItem.createdAt, order: .reverse)
     private var allItems: [LibraryItem]
 
+    @Query(sort: \Creator.updatedAt, order: .reverse)
+    private var allCreators: [Creator]
+
+    @Query(sort: \PendingAccountCandidate.createdAt, order: .reverse)
+    private var allCandidates: [PendingAccountCandidate]
+
     @ObservedObject private var queue = DownloadQueue.shared
 
     @State private var inputText = ""
+    @State private var parseMode: ParseMode = .auto
+    @State private var recentSegment: RecentSegment = .media
     @State private var isParsing = false
     @State private var parseMessage: String?
     @State private var parseFailed = false
     @State private var existingItem: LibraryItem?
+    @State private var savedProfileName: String?
     @State private var loginRequiredPlatform: PlatformLogin?
     @State private var showingQueue = false
-    @State private var showingFollows = false
     @State private var showingPostParse = false
     @State private var postParseIDs: [UUID] = []
+
+    private enum ParseMode: Equatable {
+        case auto
+        case profile
+    }
+
+    private enum RecentSegment: String, CaseIterable, Identifiable {
+        case media
+        case creators
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .media: return "视频/图文"
+            case .creators: return "创作者"
+            }
+        }
+    }
+
+    private var trimmedInput: String {
+        inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var activeItems: [LibraryItem] {
         allItems.filter { !$0.isTrashed }
     }
 
     private var recentItems: [LibraryItem] {
-        Array(activeItems.prefix(8))
+        Array(activeItems.prefix(3))
     }
 
-    private var detectedPlatform: String? {
-        LinkIngestService.detectPlatform(in: inputText)
+    private var recentCreators: [Creator] {
+        Array(allCreators.prefix(3))
     }
 
-    private var canParse: Bool {
-        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isParsing
+    private var pendingCandidates: [PendingAccountCandidate] {
+        allCandidates.filter(\.isPending)
+    }
+
+    private var pendingCandidateCount: Int {
+        pendingCandidates.count
+    }
+
+    private var pendingCandidateIDs: [UUID] {
+        pendingCandidates.map(\.id)
     }
 
     private var pendingCount: Int {
@@ -49,17 +88,63 @@ struct HomeView: View {
         queue.tasks.first { $0.status == .running }
     }
 
+    private var detectedKind: DetectedLinkKind? {
+        LinkIngestService.detectKind(in: trimmedInput)
+    }
+
+    private var canParse: Bool {
+        guard !trimmedInput.isEmpty, !isParsing else { return false }
+        if parseMode == .profile {
+            return detectedKind?.isProfile == true
+        }
+        return true
+    }
+
+    private var primaryActionTitle: String {
+        if parseMode == .profile {
+            return detectedKind?.isProfile == true ? "解析并保存主页" : "解析创作者主页"
+        }
+        switch detectedKind {
+        case .profile: return "解析并保存主页"
+        case .media: return "解析并入队"
+        case .none: return "解析链接"
+        }
+    }
+
+    private var detectionText: String? {
+        if trimmedInput.isEmpty { return nil }
+        if parseMode == .profile {
+            if let detectedKind, detectedKind.isProfile {
+                return "已识别：\(detectedKind.displayName)"
+            }
+            return "主页模式：请粘贴创作者主页链接"
+        }
+        switch detectedKind {
+        case .some(let kind):
+            return "已识别：\(kind.displayName)"
+        case .none:
+            return "暂未识别到支持的链接"
+        }
+    }
+
+    private var detectionIsError: Bool {
+        guard !trimmedInput.isEmpty else { return false }
+        if parseMode == .profile {
+            return detectedKind?.isProfile != true
+        }
+        switch detectedKind {
+        case .some: return false
+        case .none: return true
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     header
                     parseCard
-
-                    if pendingCount > 0 {
-                        downloadSummary
-                    }
-
+                    statusStrip
                     quickActions
                     recentSection
                 }
@@ -71,11 +156,11 @@ struct HomeView: View {
             .navigationDestination(for: LibraryItem.self) { item in
                 ItemDetailView(item: item)
             }
+            .navigationDestination(for: Creator.self) { creator in
+                CreatorDetailView(creator: creator)
+            }
             .sheet(isPresented: $showingQueue) {
                 DownloadQueueView()
-            }
-            .sheet(isPresented: $showingFollows) {
-                FollowListView()
             }
             .sheet(isPresented: $showingPostParse) {
                 PostParseLinkView(candidateIDs: postParseIDs)
@@ -86,12 +171,16 @@ struct HomeView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("短视频资源库")
+        VStack(alignment: .leading, spacing: 6) {
+            Text("首页")
                 .font(.largeTitle.bold())
-            Text("本地收藏 · 已保存 \(activeItems.count) 条")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text("视频/图文 \(activeItems.count)")
+                Text("·")
+                Text("创作者 \(allCreators.count)")
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 8)
@@ -102,49 +191,57 @@ struct HomeView: View {
             HStack {
                 Label("解析新内容", systemImage: "link.badge.plus")
                     .font(.headline)
-                Spacer()
-                if let detectedPlatform {
-                    Label(detectedPlatform, systemImage: "checkmark.circle.fill")
+                Spacer(minLength: 8)
+                if parseMode == .profile {
+                    Button("自动识别") { parseMode = .auto }
                         .font(.caption)
-                        .foregroundStyle(.green)
-                        .lineLimit(1)
                 }
             }
 
-            TextEditor(text: $inputText)
-                .frame(minHeight: 84)
-                .padding(8)
-                .background(.background, in: RoundedRectangle(cornerRadius: 12))
-                .overlay {
-                    if inputText.isEmpty {
-                        Text("粘贴抖音 / 快手 / 小红书 / B站分享文案或链接")
-                            .font(.body)
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 16)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .allowsHitTesting(false)
-                    }
-                }
+            HStack(spacing: 8) {
+                Image(systemName: "link")
+                    .foregroundStyle(.secondary)
+                TextField(
+                    parseMode == .profile
+                        ? "粘贴创作者主页链接"
+                        : "粘贴视频/图文或创作者主页链接",
+                    text: $inputText
+                )
+                .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .focused($inputFocused)
-                .toolbar {
-                    ToolbarItem(placement: .keyboard) {
-                        HStack {
-                            Button("粘贴并解析") {
-                                if let pasted = UIPasteboard.general.string, pasted.isEmpty == false {
-                                    inputText = pasted
-                                    Task { await ingest(text: pasted) }
-                                }
-                                inputFocused = false
-                            }
-                            .disabled(isParsing)
-                            Spacer()
-                            Button("完成") { inputFocused = false }
+                .onSubmit { Task { await ingest() } }
+
+                Button {
+                    pasteFromClipboard(parseImmediately: false)
+                } label: {
+                    Image(systemName: "doc.on.clipboard")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("粘贴")
+            }
+            .padding(12)
+            .background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .toolbar {
+                ToolbarItem(placement: .keyboard) {
+                    HStack {
+                        Button("粘贴并解析") {
+                            pasteFromClipboard(parseImmediately: true)
                         }
+                        .disabled(isParsing)
+                        Spacer()
+                        Button("完成") { inputFocused = false }
                     }
                 }
+            }
+
+            if let detectionText {
+                Label(detectionText, systemImage: detectionIsError ? "questionmark.circle" : "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(detectionIsError ? .orange : .green)
+                    .lineLimit(2)
+            }
 
             if let parseMessage {
                 Text(parseMessage)
@@ -153,39 +250,53 @@ struct HomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Spacer()
-                Button {
-                    Task { await ingest() }
-                } label: {
+            Button {
+                Task { await ingest() }
+            } label: {
+                HStack(spacing: 8) {
                     if isParsing {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .frame(width: 18, height: 18)
-                            Text("解析中…")
-                        }
-                    } else {
-                        Label("解析并入队", systemImage: "arrow.right.circle.fill")
+                        ProgressView()
+                            .frame(width: 18, height: 18)
                     }
+                    Text(isParsing ? "解析中…" : primaryActionTitle)
+                        .fontWeight(.semibold)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canParse)
+                .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.borderedProminent)
+            .disabled(!canParse)
 
             if let existingItem {
                 HStack(spacing: 8) {
                     Text("这条已收藏，可重新下载最新资源")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
+                    Spacer(minLength: 8)
                     Button("重新下载") {
                         LinkIngestService.redownload(item: existingItem, in: modelContext)
                         self.existingItem = nil
                         parseMessage = "已重新加入下载队列"
+                        parseFailed = false
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
                 }
+            }
+
+            if let savedProfileName {
+                Button {
+                    selectedTab = 2
+                } label: {
+                    HStack {
+                        Label("已保存创作者：\(savedProfileName)", systemImage: "person.2.circle")
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .font(.caption)
+                }
+                .buttonStyle(.plain)
             }
 
             if let platform = loginRequiredPlatform {
@@ -201,66 +312,65 @@ struct HomeView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private var downloadSummary: some View {
-        Button {
-            showingQueue = true
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("正在下载 \(pendingCount) 项", systemImage: "arrow.down.circle")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                if let task = runningTask {
-                    ProgressView(value: task.progress)
-                    Text(task.label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+    private var statusStrip: some View {
+        HStack(spacing: 10) {
+            Button {
+                showingQueue = true
+            } label: {
+                HomeStatusTile(
+                    title: "下载队列",
+                    value: pendingCount > 0 ? "\(pendingCount) 项进行中" : "空闲",
+                    systemImage: "arrow.down.circle",
+                    tint: pendingCount > 0 ? .blue : .secondary,
+                    progress: runningTask?.progress
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .buttonStyle(.plain)
+
+            Button {
+                openPendingCandidates()
+            } label: {
+                HomeStatusTile(
+                    title: "待确认关联",
+                    value: pendingCandidateCount > 0 ? "\(pendingCandidateCount) 项待确认" : "暂无待确认",
+                    systemImage: "person.2",
+                    tint: pendingCandidateCount > 0 ? .orange : .secondary
+                )
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     private var quickActions: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            QuickActionCard(
-                title: "下载队列",
-                subtitle: pendingCount > 0 ? "\(pendingCount) 项进行中" : "暂无任务",
-                systemImage: "arrow.down.circle",
-                tint: .blue
-            ) { showingQueue = true }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("快捷入口")
+                .font(.headline)
 
-            QuickActionCard(
-                title: "关注列表",
-                subtitle: "同步与管理关注",
-                systemImage: "person.2",
-                tint: .purple
-            ) { showingFollows = true }
+            HStack(spacing: 10) {
+                HomeCompactAction(
+                    title: "创作者主页",
+                    systemImage: "person.2.circle",
+                    tint: .purple
+                ) {
+                    parseMode = .profile
+                    inputFocused = true
+                }
 
-            QuickActionCard(
-                title: "平台登录",
-                subtitle: "复用 WebKit Cookie",
-                systemImage: "person.badge.key",
-                tint: .orange
-            ) {
-                selectedTab = 3
-            }
+                HomeCompactAction(
+                    title: "平台登录",
+                    systemImage: "person.badge.key",
+                    tint: .orange
+                ) {
+                    selectedTab = 3
+                }
 
-            QuickActionCard(
-                title: "数据备份",
-                subtitle: "导出 / 恢复",
-                systemImage: "externaldrive",
-                tint: .teal
-            ) {
-                selectedTab = 3
+                HomeCompactAction(
+                    title: "数据备份",
+                    systemImage: "externaldrive",
+                    tint: .teal
+                ) {
+                    selectedTab = 3
+                }
             }
         }
     }
@@ -268,32 +378,76 @@ struct HomeView: View {
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("最近入库")
+                Text("最近")
                     .font(.title3.bold())
-                Spacer()
-                Button("查看全部") { selectedTab = 1 }
-                    .font(.subheadline)
+                Spacer(minLength: 8)
+                Button {
+                    selectedTab = recentSegment == .media ? 1 : 2
+                } label: {
+                    Text("查看全部")
+                        .font(.subheadline)
+                }
             }
 
-            if recentItems.isEmpty {
-                EmptyStateView(
-                    systemImage: "sparkles.rectangle.stack",
-                    title: "还没有收藏",
-                    message: "在上方粘贴一条分享链接，解析后内容会自动进入资源库。"
-                )
-                .frame(maxWidth: .infinity, minHeight: 220)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(recentItems) { item in
-                            NavigationLink(value: item) {
-                                RecentItemCard(item: item)
-                            }
-                            .buttonStyle(.plain)
-                        }
+            Picker("最近类型", selection: $recentSegment) {
+                ForEach(RecentSegment.allCases) { segment in
+                    Text(segment.title).tag(segment)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            switch recentSegment {
+            case .media:
+                recentMediaContent
+            case .creators:
+                recentCreatorsContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recentMediaContent: some View {
+        if recentItems.isEmpty {
+            HomeCompactEmptyState(
+                systemImage: "sparkles.rectangle.stack",
+                title: "还没有视频/图文",
+                message: "粘贴一条分享链接，解析后会显示在这里。",
+                buttonTitle: "去解析"
+            ) {
+                parseMode = .auto
+                inputFocused = true
+            }
+        } else {
+            VStack(spacing: 8) {
+                ForEach(recentItems) { item in
+                    NavigationLink(value: item) {
+                        HomeRecentMediaRow(item: item)
                     }
-                    .padding(.vertical, 4)
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recentCreatorsContent: some View {
+        if recentCreators.isEmpty {
+            HomeCompactEmptyState(
+                systemImage: "person.2.circle",
+                title: "还没有创作者",
+                message: "解析创作者主页后，会在这里显示最近保存的创作者。",
+                buttonTitle: "解析主页"
+            ) {
+                parseMode = .profile
+                inputFocused = true
+            }
+        } else {
+            VStack(spacing: 8) {
+                ForEach(recentCreators) { creator in
+                    NavigationLink(value: creator) {
+                        HomeRecentCreatorRow(creator: creator)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -302,28 +456,68 @@ struct HomeView: View {
     private func consumeExternalInput() {
         guard let url = externalInput else { return }
         externalInput = nil
+        parseMode = .auto
         inputText = url.absoluteString
         Task { await ingest(text: url.absoluteString) }
     }
 
+    private func pasteFromClipboard(parseImmediately: Bool) {
+        guard let pasted = UIPasteboard.general.string, !pasted.isEmpty else {
+            parseMessage = "剪贴板没有可解析的文本"
+            parseFailed = true
+            return
+        }
+        inputText = pasted
+        inputFocused = false
+        if parseImmediately {
+            Task { await ingest(text: pasted) }
+        }
+    }
+
+    private func openPendingCandidates() {
+        let ids = pendingCandidateIDs
+        guard !ids.isEmpty else {
+            selectedTab = 2
+            return
+        }
+        postParseIDs = ids
+        showingPostParse = true
+    }
+
     private func ingest(text override: String? = nil) async {
-        let textToParse = override ?? inputText
-        guard !textToParse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let textToParse = override ?? trimmedInput
+        guard !textToParse.isEmpty else { return }
 
         isParsing = true
         parseMessage = "正在解析链接…"
         parseFailed = false
         existingItem = nil
+        savedProfileName = nil
         loginRequiredPlatform = nil
         defer { isParsing = false }
 
         do {
-            if let kind = LinkIngestService.detectKind(in: textToParse), kind.isProfile {
+            if parseMode == .profile {
+                guard let detectedKind, detectedKind.isProfile else {
+                    throw AppError.invalidLink
+                }
                 guard let url = LinkExtractor.firstURL(in: textToParse) else {
                     throw AppError.invalidLink
                 }
                 parseMessage = "正在解析创作者主页…"
                 let account = try await FollowProfileService.ingest(url: url, in: modelContext)
+                savedProfileName = account.displayName
+                parseMessage = "已保存创作者主页：\(account.displayName)"
+                postParseIDs = []
+                showingPostParse = false
+                inputText = ""
+            } else if let detectedKind, detectedKind.isProfile {
+                guard let url = LinkExtractor.firstURL(in: textToParse) else {
+                    throw AppError.invalidLink
+                }
+                parseMessage = "正在解析创作者主页…"
+                let account = try await FollowProfileService.ingest(url: url, in: modelContext)
+                savedProfileName = account.displayName
                 parseMessage = "已保存创作者主页：\(account.displayName)"
                 postParseIDs = []
                 showingPostParse = false
@@ -351,31 +545,162 @@ struct HomeView: View {
     }
 }
 
-private struct QuickActionCard: View {
+private struct HomeStatusTile: View {
     let title: String
-    let subtitle: String
+    let value: String
+    let systemImage: String
+    let tint: Color
+    var progress: Double? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label(title, systemImage: systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            Text(value)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if let progress {
+                ProgressView(value: progress)
+                    .tint(tint)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct HomeCompactAction: View {
+    let title: String
     let systemImage: String
     let tint: Color
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: systemImage)
-                    .font(.title2)
+                    .font(.title3)
                     .foregroundStyle(tint)
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct HomeRecentMediaRow: View {
+    let item: LibraryItem
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Color.clear
+                .frame(width: 56, height: 56)
+                .overlay {
+                    MediaThumbnail(item: item)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    PlatformBadge(source: item.sourceEnum)
+                    Text(ItemCard.typeBadgeText(for: item))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text(Self.relativeDate(item.createdAt))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private static func relativeDate(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
+private struct HomeRecentCreatorRow: View {
+    let creator: Creator
+
+    private var subtitle: String {
+        creator.accounts.first?.displayName ?? (creator.displayNote.isEmpty ? "暂无平台账号" : creator.displayNote)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(Color.accentColor.opacity(0.16))
+                Text(String(creator.name.prefix(1)))
+                    .font(.headline)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .frame(width: 44, height: 44)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(creator.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
-            .padding(14)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
-        .buttonStyle(.plain)
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct HomeCompactEmptyState: View {
+    let systemImage: String
+    let title: String
+    let message: String
+    let buttonTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(buttonTitle, action: action)
+                .font(.caption)
+                .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }

@@ -3,7 +3,7 @@ import SwiftData
 
 enum AIAccountAssistant {
     private static let systemPrompt = """
-    你是短视频资源库的账号整理助手。请判断用户给出的账号候选与本地创作者是否为同一人，并输出严格 JSON，不要输出 Markdown 或解释文字。
+    你是拾帧的账号整理助手。请判断用户给出的账号候选与本地创作者是否为同一人，并输出严格 JSON，不要输出 Markdown 或解释文字。
     格式：{"accounts":[{"platform":"douyin","platformUserId":"...","uniqueID":"","displayName":"...","remark":"","profileURL":"","confidence":92,"evidence":"简短理由"}]}
     只能使用 platform 枚举值：douyin、kuaishou、xiaohongshu、bilibili、wechatChannels。
     platformUserId 必须来自用户提供的本地平台账号 ID 列表，不得返回列表外的 ID。无法确定时返回 accounts: []。不要编造不存在的 ID。confidence 为 0 到 100 的整数。

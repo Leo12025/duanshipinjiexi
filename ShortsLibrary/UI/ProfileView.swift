@@ -120,7 +120,7 @@ struct ProfileView: View {
             .frame(width: 56, height: 56)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("短视频资源库")
+                Text("拾帧")
                     .font(.headline)
                 Text("本地收藏，不上传云端")
                     .font(.caption)
@@ -144,7 +144,7 @@ struct ProfileView: View {
         Section("概览") {
             overviewGrid
             LabeledContent("占用空间", value: storageText)
-            LabeledContent("关注账号", value: "\(accounts.count)")
+            LabeledContent("平台账号", value: "\(accounts.count)")
         }
     }
 
@@ -213,8 +213,8 @@ struct ProfileView: View {
             Button { showingFollows = true } label: {
                 SettingsRow(
                     icon: "person.2",
-                    title: "关注列表",
-                    subtitle: "同步、搜索与管理关注账号"
+                    title: "平台账号",
+                    subtitle: "查看与管理平台账号"
                 )
             }
             .foregroundStyle(.primary)
@@ -278,7 +278,7 @@ struct ProfileView: View {
 
     private var aboutSection: some View {
         Section {
-            Text("短视频资源库 · 本地中转")
+            Text("拾帧 · 本地中转")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(AppPaths.root.path)

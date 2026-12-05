@@ -17,7 +17,7 @@ final class FollowPageCollector: NSObject, WKNavigationDelegate {
 
     func collect(platform: MediaSource) async throws -> [FollowedAccountDraft] {
         guard !isCollecting else {
-            throw AppError.parsingFailed("正在同步关注列表，请稍后再试")
+            throw AppError.parsingFailed("正在同步平台账号，请稍后再试")
         }
         isCollecting = true
 
@@ -149,7 +149,7 @@ final class FollowPageCollector: NSObject, WKNavigationDelegate {
             info = "（页面：\(title)，捕获响应：\(captured)，地址：\(url.prefix(120))，内容：\(text.prefix(60))）"
         }
         let name = platform == .douyin ? "抖音" : "快手"
-        return "未从\(name)页面读取到关注账号，请确认已登录且页面未触发验证\(info)"
+        return "未从\(name)页面读取到平台账号，请确认已登录且页面未触发验证\(info)"
     }
 
     private func extractOnce(_ webView: WKWebView, script: String) async {

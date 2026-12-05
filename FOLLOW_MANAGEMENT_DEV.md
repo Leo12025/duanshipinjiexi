@@ -1,4 +1,4 @@
-# 本地关注列表与创作者管理 · 开发文档
+# 本地平台账号与创作者管理 · 开发文档
 
 版本：v0.1  
 日期：2026-12-05  
@@ -8,7 +8,7 @@
 
 ## 1. 背景与目标
 
-当前 App 已经能解析并保存抖音、快手、小红书、B站、视频号的视频/图文，也已有「关注列表」雏形。但「本地创作者档案」尚未形成闭环：用户主页无法单独解析，视频/图文与平台账号没有关联，AI 也不会把识别到的账号候选写入本地关注库。
+当前 App 已经能解析并保存抖音、快手、小红书、B站、视频号的视频/图文，也已有「平台账号」雏形。但「本地创作者档案」尚未形成闭环：用户主页无法单独解析，视频/图文与平台账号没有关联，AI 也不会把识别到的账号候选写入本地关注库。
 
 本需求要在一个本地 SwiftData 数据库中维护 creator / account / media 的关系，实现：
 
@@ -58,7 +58,7 @@
 
 | 模块 | 文件 | 现状 |
 | --- | --- | --- |
-| 关注账号模型 | `ShortsLibrary/Models/FollowedAccount.swift` | 已有 `platform`、`platformUserId`、`secUserId`、`displayName`、`remark`、`groupName`、`avatarURLString`、`avatarPHash`、`source`、`syncedAt` |
+| 平台账号模型 | `ShortsLibrary/Models/FollowedAccount.swift` | 已有 `platform`、`platformUserId`、`secUserId`、`displayName`、`remark`、`groupName`、`avatarURLString`、`avatarPHash`、`source`、`syncedAt` |
 | 关注仓库 | `ShortsLibrary/Storage/FollowListRepository.swift` | 已有按 `(platform, platformUserId)` / `secUserId` 的 upsert、find、deleteAll |
 | 关注同步 | `ShortsLibrary/Networking/FollowListService.swift` | B站走登录态 API；抖音/快手走 WebKit 页面采集 |
 | 页面采集 | `ShortsLibrary/Networking/FollowPageCollector.swift` | WKWebView 拦截 fetch/XHR + DOM 兜底，滚动 20 次、空轮 5 次结束 |
@@ -76,7 +76,7 @@
 4. 没有 Creator 聚合实体，无法把同一人在多个平台的平台账号与视频/图文汇总到一个档案。
 5. `LibraryItem` 与 `FollowedAccount` 没有关联字段。
 6. AI 当前只服务视频总结，不服务账号候选识别与账号备注建议。
-7. 小红书、视频号没有关注列表同步；只能手动录入或走主页链接解析。
+7. 小红书、视频号没有平台账号同步；只能手动录入或走主页链接解析。
 
 ---
 
@@ -87,7 +87,7 @@ UI 层
   FollowListView / CreatorDetailView / ItemDetailView / AIAccountSuggestionsView
         │
 服务层
-  FollowListService      关注列表同步（已有）
+  FollowListService      平台账号同步（已有）
   ProfileService         单个主页解析（新增）
   CreatorRepository      Creator/Account/Item 关系维护（新增）
   AccountLinkingService  平台账号匹配与关联（新增）
@@ -96,7 +96,7 @@ UI 层
 解析层
   ParserRegistry                 视频页解析（已有）
   ProfileParserRegistry          主页解析（新增）
-  FollowPageCollector            关注列表页采集（已有）
+  FollowPageCollector            平台账号页采集（已有）
   NetworkClient / WebViewPageLoader / LoginSessionManager（已有）
         │
 存储层
@@ -428,7 +428,7 @@ AI 结果写入时统一记录 `authorMatchSource = "ai"` 与 `authorMatchConfid
 
 ## 9. UI 设计
 
-### 9.1 关注列表页
+### 9.1 平台账号页
 
 基于 `ShortsLibrary/UI/FollowListView.swift` 改造：
 
@@ -494,7 +494,7 @@ AI 账号备注建议
 
 ### 9.5 搜索跳转
 
-第一阶段在关注列表内完成：搜索 → CreatorDetailView → 平台链接 / 视频/图文。
+第一阶段在平台账号内完成：搜索 → CreatorDetailView → 平台链接 / 视频/图文。
 第二阶段可在首页增加统一搜索框，结果分组为「创作者」与「视频/图文」。
 
 ### 9.6 本地化
@@ -679,7 +679,7 @@ python3 generate_xcodeproj.py
 解析后没处理完的账号候选不要只停留在一次性 sheet 里，建议持久化成轻量账号候选队列：
 
 - 数据：`PendingAccountCandidate`（平台、ID、名称、头像、证据、置信度、来源、创建时间、状态）。
-- 入口：关注列表页顶部显示「待处理账号候选（N）」。
+- 入口：平台账号页顶部显示「待处理账号候选（N）」。
 - 操作：批量合并、批量忽略、稍后处理。
 - 好处：一次解析多个视频/图文时不会漏掉账号候选，也方便集中人工确认。
 
@@ -748,7 +748,7 @@ itemID / candidateAccountID / creatorID / reason / createdAt / expiresAt
 
 ### 15.9 提供批量整理入口
 
-在关注列表增加「整理重复平台账号」，复用 `FollowSimilarity.detect`，一次展示相似对并支持批量合并。当前已有平台账号查重，只是只读；改成可操作会很有价值。
+在平台账号增加「整理重复平台账号」，复用 `FollowSimilarity.detect`，一次展示相似对并支持批量合并。当前已有平台账号查重，只是只读；改成可操作会很有价值。
 
 建议优先级：P2。
 

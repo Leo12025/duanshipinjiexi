@@ -71,7 +71,7 @@ struct FollowListView: View {
                         }
                         .disabled(isSyncing)
                     }
-                    Text("小红书网页端无正式关注列表，请使用手动导入。")
+                    Text("小红书网页端无正式平台账号同步，请使用手动导入。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -116,7 +116,7 @@ struct FollowListView: View {
                     }
                 }
             }
-            .navigationTitle("关注列表")
+            .navigationTitle("平台账号")
             .searchable(text: $searchText, prompt: "搜索名称、ID、账号备注、本地备注、分组、别名")
             .navigationDestination(for: Creator.self) { creator in
                 CreatorDetailView(creator: creator)
