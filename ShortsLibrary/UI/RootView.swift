@@ -20,6 +20,7 @@ struct RootView: View {
     @State private var ingestStage: String?
     @State private var detectedLink: URL?
     @State private var detectedPlatform = ""
+    @State private var detectedLinkIsProfile = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -96,18 +97,25 @@ struct RootView: View {
         } message: {
             Text(alertMessage ?? "")
         }
-        .alert("检测到\(detectedPlatform)链接", isPresented: Binding(
+        .alert(detectedLinkIsProfile ? "检测到\(detectedPlatform)" : "检测到\(detectedPlatform)链接", isPresented: Binding(
             get: { detectedLink != nil },
             set: { if !$0 { detectedLink = nil } }
         )) {
             Button("忽略", role: .cancel) {
                 lastPromptedLink = ""
             }
-            Button("去解析") {
+            Button(detectedLinkIsProfile ? "解析主页" : "去解析") {
                 guard let link = detectedLink else { return }
+                let isProfile = detectedLinkIsProfile
                 detectedLink = nil
                 selectedTab = 0
-                Task { await ingestDirectly(url: link) }
+                Task {
+                    if isProfile {
+                        await ingestProfileDirectly(url: link)
+                    } else {
+                        await ingestDirectly(url: link)
+                    }
+                }
             }
         } message: {
             Text(detectedLink?.absoluteString ?? "")
@@ -136,9 +144,16 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            if let target = Self.extractURL(from: url) {
+            if let target = Self.extractURL(from: url),
+               let kind = LinkIngestService.detectKind(url: target) {
                 selectedTab = 0
-                Task { await ingestDirectly(url: target) }
+                Task {
+                    if kind.isProfile {
+                        await ingestProfileDirectly(url: target)
+                    } else {
+                        await ingestDirectly(url: target)
+                    }
+                }
             } else {
                 alertMessage = "无法识别打开的链接"
             }
@@ -161,6 +176,18 @@ struct RootView: View {
         }
     }
 
+    private func ingestProfileDirectly(url: URL) async {
+        ingestStage = "正在解析创作者主页…"
+        do {
+            let account = try await FollowProfileService.ingest(url: url, in: modelContext)
+            ingestStage = nil
+            toastMessage = "已保存创作者主页：\(account.displayName)"
+        } catch {
+            ingestStage = nil
+            toastMessage = error.localizedDescription
+        }
+    }
+
     private func checkPendingShare() async {
         let pending = SharedLinkStore.consumeAll()
         guard !pending.isEmpty else { return }
@@ -171,13 +198,17 @@ struct RootView: View {
                 failures.append("无法识别分享的链接：\(Self.preview(text))")
                 continue
             }
-            guard ParserRegistry.parser(for: url) != nil else {
+            guard let kind = LinkIngestService.detectKind(url: url) else {
                 failures.append("暂不支持的链接：\(url.absoluteString)")
                 continue
             }
             lastPromptedLink = url.absoluteString
             selectedTab = 0
-            await ingestDirectly(url: url)
+            if kind.isProfile {
+                await ingestProfileDirectly(url: url)
+            } else {
+                await ingestDirectly(url: url)
+            }
         }
         if !failures.isEmpty {
             alertMessage = failures.joined(separator: "\n")
@@ -196,11 +227,12 @@ struct RootView: View {
 
         guard let text = pasteboard.string,
               let url = LinkExtractor.firstURL(in: text),
-              let parser = ParserRegistry.parser(for: url),
+              let kind = LinkIngestService.detectKind(url: url),
               url.absoluteString != lastPromptedLink else { return }
 
         detectedLink = url
-        detectedPlatform = parser.source.displayName
+        detectedPlatform = kind.displayName
+        detectedLinkIsProfile = kind.isProfile
         lastPromptedLink = url.absoluteString
     }
 

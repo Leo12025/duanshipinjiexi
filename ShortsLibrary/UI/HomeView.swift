@@ -318,16 +318,28 @@ struct HomeView: View {
         defer { isParsing = false }
 
         do {
-            let outcome = try await LinkIngestService.ingest(
-                text: textToParse,
-                modelContext: modelContext,
-                onStage: { parseMessage = $0 }
-            )
-            parseMessage = outcome.message
-            existingItem = outcome.isNew ? nil : outcome.item
-            postParseIDs = outcome.pendingCandidateIDs
-            showingPostParse = !postParseIDs.isEmpty
-            inputText = ""
+            if let kind = LinkIngestService.detectKind(in: textToParse), kind.isProfile {
+                guard let url = LinkExtractor.firstURL(in: textToParse) else {
+                    throw AppError.invalidLink
+                }
+                parseMessage = "正在解析创作者主页…"
+                let account = try await FollowProfileService.ingest(url: url, in: modelContext)
+                parseMessage = "已保存创作者主页：\(account.displayName)"
+                postParseIDs = []
+                showingPostParse = false
+                inputText = ""
+            } else {
+                let outcome = try await LinkIngestService.ingest(
+                    text: textToParse,
+                    modelContext: modelContext,
+                    onStage: { parseMessage = $0 }
+                )
+                parseMessage = outcome.message
+                existingItem = outcome.isNew ? nil : outcome.item
+                postParseIDs = outcome.pendingCandidateIDs
+                showingPostParse = !postParseIDs.isEmpty
+                inputText = ""
+            }
         } catch {
             parseFailed = true
             parseMessage = error.localizedDescription

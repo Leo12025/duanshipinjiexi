@@ -32,14 +32,50 @@ enum IngestOutcome {
     }
 }
 
+enum DetectedLinkKind {
+    case media(source: MediaSource)
+    case profile(source: MediaSource)
+
+    var source: MediaSource {
+        switch self {
+        case .media(let source), .profile(let source): return source
+        }
+    }
+
+    var isProfile: Bool {
+        if case .profile = self { return true }
+        return false
+    }
+
+    var displayName: String {
+        switch self {
+        case .media(let source): return source.displayName
+        case .profile(let source): return "\(source.displayName)创作者主页"
+        }
+    }
+}
+
 @MainActor
 enum LinkIngestService {
     private static var inFlight: [String: Task<IngestOutcome, Error>] = [:]
 
     static func detectPlatform(in text: String) -> String? {
-        guard let url = LinkExtractor.firstURL(in: text),
-              let parser = ParserRegistry.parser(for: url) else { return nil }
-        return parser.source.displayName
+        detectKind(in: text)?.displayName
+    }
+
+    static func detectKind(in text: String) -> DetectedLinkKind? {
+        guard let url = LinkExtractor.firstURL(in: text) else { return nil }
+        return detectKind(url: url)
+    }
+
+    static func detectKind(url: URL) -> DetectedLinkKind? {
+        if let parser = ParserRegistry.parser(for: url) {
+            return .media(source: parser.source)
+        }
+        if let parser = ProfileParserRegistry.parser(for: url) {
+            return .profile(source: parser.source)
+        }
+        return nil
     }
 
     @discardableResult

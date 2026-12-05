@@ -14,8 +14,12 @@ struct AddLinkView: View {
     @State private var stageMessage: String?
     @State private var errorMessage: String?
 
+    private var detectedKind: DetectedLinkKind? {
+        LinkIngestService.detectKind(in: text)
+    }
+
     private var detectedPlatform: String? {
-        LinkIngestService.detectPlatform(in: text)
+        detectedKind?.displayName
     }
 
     var body: some View {
@@ -35,11 +39,13 @@ struct AddLinkView: View {
                 } header: {
                     Text("分享文案或链接")
                 } footer: {
-                    if let detectedPlatform {
-                        Text("已识别：\(detectedPlatform)。解析后任务会进入下载队列。")
+                    if let detectedKind {
+                        Text(detectedKind.isProfile
+                             ? "已识别：\(detectedKind.displayName)。解析后会保存到创作者存档。"
+                             : "已识别：\(detectedKind.displayName)。解析后任务会进入下载队列。")
                             .foregroundStyle(.green)
                     } else {
-                        Text("支持抖音、快手、小红书、B站。粘贴整段分享文案即可自动识别。")
+                        Text("支持抖音、快手、小红书、B站。粘贴视频链接或创作者主页链接即可自动识别。")
                     }
                 }
 
@@ -59,7 +65,7 @@ struct AddLinkView: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("解析并入队") {
+                    Button(detectedKind?.isProfile == true ? "解析主页" : "解析并入队") {
                         Task { await submit() }
                     }
                     .disabled(isWorking)
@@ -100,11 +106,24 @@ struct AddLinkView: View {
         }
 
         do {
-            try await LinkIngestService.ingest(
-                text: text,
-                modelContext: modelContext,
-                onStage: { stageMessage = $0 }
-            )
+            guard let kind = LinkIngestService.detectKind(in: text) else {
+                errorMessage = "无法识别链接，请粘贴视频链接或创作者主页链接"
+                return
+            }
+            if kind.isProfile {
+                guard let url = LinkExtractor.firstURL(in: text) else {
+                    errorMessage = "无法识别链接"
+                    return
+                }
+                stageMessage = "正在解析创作者主页…"
+                _ = try await FollowProfileService.ingest(url: url, in: modelContext)
+            } else {
+                try await LinkIngestService.ingest(
+                    text: text,
+                    modelContext: modelContext,
+                    onStage: { stageMessage = $0 }
+                )
+            }
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

@@ -9,6 +9,8 @@ struct PostParseLinkView: View {
     let itemID: UUID?
 
     @State private var candidates: [PendingAccountCandidate] = []
+    @State private var profileFetches: [PendingAccountCandidate] = []
+    @State private var isFetchingProfile = false
     @State private var mergeCandidate: AccountCandidate?
     @State private var showingMerge = false
     @State private var aiResults: [AccountCandidate] = []
@@ -33,6 +35,9 @@ struct PostParseLinkView: View {
         NavigationStack {
             List {
                 candidatesSection
+                if !profileFetches.isEmpty {
+                    profileFetchSection
+                }
                 if !localSuggestions.isEmpty {
                     localSuggestionsSection
                 }
@@ -79,6 +84,23 @@ struct PostParseLinkView: View {
             Text("账号候选")
         } footer: {
             Text("精确 ID 命中会自动关联；这里只处理名称或头像相似等需要确认的候选。")
+        }
+    }
+
+    private var profileFetchSection: some View {
+        Section {
+            ForEach(profileFetches) { pending in
+                ProfileFetchRow(
+                    pending: pending,
+                    isWorking: isFetchingProfile,
+                    onIngest: { ingestProfile(pending) },
+                    onSkip: { skipProfileFetch(pending) }
+                )
+            }
+        } header: {
+            Text("创作者主页")
+        } footer: {
+            Text("视频页解析到了作者主页。确认后才会解析主页并保存为长期创作者资料。")
         }
     }
 
@@ -188,16 +210,57 @@ struct PostParseLinkView: View {
         reload()
     }
 
+    @MainActor
+    private func ingestProfile(_ pending: PendingAccountCandidate) {
+        guard let urlString = pending.profileURLString,
+              let url = URL(string: urlString) else {
+            toast = "主页链接无效"
+            return
+        }
+        isFetchingProfile = true
+        Task {
+            defer { isFetchingProfile = false }
+            do {
+                let account = try await FollowProfileService.ingest(url: url, in: modelContext)
+                if let itemID = pending.itemID {
+                    let predicate = #Predicate<LibraryItem> { $0.id == itemID }
+                    if let item = (try? modelContext.fetch(FetchDescriptor(predicate: predicate)))?.first {
+                        CreatorRepository.link(
+                            item: item,
+                            to: account,
+                            confidence: 100,
+                            source: "profileFetch",
+                            in: modelContext
+                        )
+                    }
+                }
+                pending.status = "resolved"
+                try? modelContext.save()
+                reload()
+                toast = "已保存主页并关联视频：\(account.displayName)"
+            } catch {
+                toast = error.localizedDescription
+            }
+        }
+    }
+
+    private func skipProfileFetch(_ pending: PendingAccountCandidate) {
+        AccountLinkingService.skip(candidate: AccountCandidate(pending), in: modelContext)
+        reload()
+    }
+
     private func reload() {
         let all = (try? modelContext.fetch(FetchDescriptor<PendingAccountCandidate>(
             sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         ))) ?? []
-        candidates = all.filter { pending in
+        let visible = all.filter { pending in
             guard pending.isPending else { return false }
             if !candidateIDs.isEmpty, !candidateIDs.contains(pending.id) { return false }
             if let itemID, pending.itemID != itemID { return false }
             return true
         }
+        candidates = visible.filter { $0.source != "profileFetch" }
+        profileFetches = visible.filter { $0.source == "profileFetch" }
     }
 
     private func loadLocalSuggestions() async {
@@ -278,6 +341,36 @@ struct PostParseLinkView: View {
             if let uniqueID = account.uniqueID, !uniqueID.isEmpty { ids.insert(uniqueID) }
         }
         return ids
+    }
+}
+
+private struct ProfileFetchRow: View {
+    let pending: PendingAccountCandidate
+    let isWorking: Bool
+    let onIngest: () -> Void
+    let onSkip: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(pending.displayName)
+                .font(.subheadline.weight(.semibold))
+            Text(pending.profileURLString ?? "")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(pending.reason)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("解析并保存主页", action: onIngest)
+                    .buttonStyle(.borderedProminent)
+                    .font(.caption)
+                    .disabled(isWorking)
+                Button("跳过", action: onSkip)
+                    .font(.caption)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

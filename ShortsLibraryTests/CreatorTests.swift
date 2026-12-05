@@ -373,4 +373,17 @@ final class CreatorLinkingTests: XCTestCase {
 
         XCTAssertEqual(creator.note, "本地新备注")
     }
+
+    func testDetectKindRecognizesProfileAndMediaLinks() {
+        let profileText = "看看这个主页 https://space.bilibili.com/123456"
+        let profile = LinkIngestService.detectKind(in: profileText)
+        XCTAssertEqual(profile?.isProfile, true)
+        XCTAssertEqual(profile?.source, .bilibili)
+
+        let media = LinkIngestService.detectKind(
+            in: "https://www.douyin.com/video/7123456789012345678"
+        )
+        XCTAssertEqual(media?.isProfile, false)
+        XCTAssertEqual(media?.source, .douyin)
+    }
 }

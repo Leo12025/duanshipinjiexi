@@ -114,6 +114,7 @@ enum AccountLinkingService {
             }
         }
         enqueue(candidates, itemID: item.id, in: context)
+        enqueueProfileFetchCandidates(candidates, itemID: item.id, in: context)
         return false
     }
 
@@ -230,6 +231,35 @@ enum AccountLinkingService {
             itemID: item.id
         )
         enqueue([candidate], itemID: item.id, in: context)
+    }
+
+    private static func enqueueProfileFetchCandidates(
+        _ candidates: [AccountCandidate],
+        itemID: UUID?,
+        in context: ModelContext
+    ) {
+        let existing = pending(for: nil, in: context)
+        for candidate in candidates {
+            guard !candidate.isNameOnly,
+                  let profileString = candidate.profileURLString,
+                  let profileURL = URL(string: profileString),
+                  ProfileURLBuilder.isAllowed(profileURL, for: candidate.platform) else { continue }
+
+            let pending = PendingAccountCandidate(
+                platform: candidate.platform,
+                platformUserId: "profileFetch::\(candidate.dedupeKey)",
+                displayName: candidate.displayName,
+                profileURLString: profileURL.absoluteString,
+                avatarURLString: candidate.avatarURLString,
+                confidence: 100,
+                reason: "发现作者主页，可解析后长期保存为创作者资料",
+                source: "profileFetch",
+                itemID: itemID
+            )
+            guard !existing.contains(where: { $0.dedupeKey == pending.dedupeKey }) else { continue }
+            context.insert(pending)
+        }
+        try? context.save()
     }
 
     static func enqueue(
