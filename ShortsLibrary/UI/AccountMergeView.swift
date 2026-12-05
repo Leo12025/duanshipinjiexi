@@ -5,10 +5,15 @@ struct AccountMergeView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Creator.updatedAt, order: .reverse) private var creators: [Creator]
 
-    let excluding: Creator? = nil
+    let excluding: Creator?
     let onSelect: (Creator) -> Void
 
     @State private var searchText = ""
+
+    init(excluding: Creator? = nil, onSelect: @escaping (Creator) -> Void) {
+        self.excluding = excluding
+        self.onSelect = onSelect
+    }
 
     private var filtered: [Creator] {
         let candidates = creators.filter { $0.id != excluding?.id }
