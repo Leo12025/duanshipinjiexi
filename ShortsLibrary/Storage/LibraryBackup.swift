@@ -94,7 +94,7 @@ enum LibraryBackup {
     }
 
     @discardableResult
-    static func restore(from url: URL, in context: ModelContext) throws -> Int {
+    static func restorePlainJSON(from url: URL, in context: ModelContext) throws -> Int {
         let data = try Data(contentsOf: url)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -300,14 +300,14 @@ enum LibraryBackup {
     }
 }
 
-private struct LibraryBackupFile: Codable {
-    let version: Int
-    let exportedAt: Date
-    let creators: [LibraryBackupCreator]?
-    let accounts: [LibraryBackupAccount]?
-    let items: [LibraryBackupItem]?
-    let pendingCandidates: [LibraryBackupCandidate]?
-    let feedbacks: [LibraryBackupFeedback]?
+struct LibraryBackupFile: Codable {
+    var version: Int
+    var exportedAt: Date
+    var creators: [LibraryBackupCreator]?
+    var accounts: [LibraryBackupAccount]?
+    var items: [LibraryBackupItem]?
+    var pendingCandidates: [LibraryBackupCandidate]?
+    var feedbacks: [LibraryBackupFeedback]?
 
     private enum CodingKeys: String, CodingKey {
         case version
@@ -363,7 +363,7 @@ private struct LibraryBackupFile: Codable {
     }
 }
 
-private struct LibraryBackupCreator: Codable {
+struct LibraryBackupCreator: Codable {
     let id: UUID
     let name: String
     let note: String?
@@ -376,7 +376,7 @@ private struct LibraryBackupCreator: Codable {
     let updatedAt: Date
 }
 
-private struct LibraryBackupAccount: Codable {
+struct LibraryBackupAccount: Codable {
     let id: UUID
     let platform: String
     let platformUserId: String
@@ -396,7 +396,7 @@ private struct LibraryBackupAccount: Codable {
     let createdAt: Date
 }
 
-private struct LibraryBackupItem: Codable {
+struct LibraryBackupItem: Codable {
     let id: UUID
     let source: String
     let sourceId: String
@@ -433,6 +433,9 @@ private struct LibraryBackupItem: Codable {
     let aiStatus: String?
     let aiError: String?
     let aiUpdatedAt: Date?
+    let visualPHash: String?
+    let contentFingerprint: String?
+    let duplicateGroupID: UUID?
     let creatorID: UUID?
     let authorAccountID: UUID?
     let authorMatchConfidence: Int?
@@ -440,7 +443,7 @@ private struct LibraryBackupItem: Codable {
     let files: [LibraryBackupMediaFile]
 }
 
-private struct LibraryBackupMediaFile: Codable {
+struct LibraryBackupMediaFile: Codable {
     let relativePath: String
     let role: String
     let mimeType: String
@@ -453,7 +456,7 @@ private struct LibraryBackupMediaFile: Codable {
     let segmentCount: Int?
 }
 
-private struct LibraryBackupCandidate: Codable {
+struct LibraryBackupCandidate: Codable {
     let id: UUID
     let platform: String
     let platformUserId: String
@@ -471,7 +474,7 @@ private struct LibraryBackupCandidate: Codable {
     let createdAt: Date
 }
 
-private struct LibraryBackupFeedback: Codable {
+struct LibraryBackupFeedback: Codable {
     let id: UUID
     let itemID: UUID?
     let candidateKey: String
