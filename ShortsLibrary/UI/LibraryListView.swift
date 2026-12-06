@@ -33,6 +33,7 @@ struct LibraryListView: View {
     @Query(sort: \LibraryItem.createdAt, order: .reverse)
     private var allItems: [LibraryItem]
 
+    @State private var path = NavigationPath()
     @State private var filter: LibraryFilter = .all
     @State private var sort: LibrarySort = .newest
     @State private var searchText = ""
@@ -161,7 +162,7 @@ struct LibraryListView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 filterBar
 
@@ -265,7 +266,7 @@ struct LibraryListView: View {
                 }
             }
             .navigationDestination(for: LibraryItem.self) { item in
-                ItemDetailView(item: item)
+                ItemDetailView(item: item, path: $path)
             }
             .sheet(isPresented: $isAdding) {
                 AddLinkView(initialURL: nil)
@@ -341,36 +342,38 @@ struct LibraryListView: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(value: item) {
+            Button {
+                path.append(item)
+            } label: {
                 ItemCard(
                     item: item,
                     showsDetails: true,
                     fixedSize: size,
                     coverAspectRatio: coverAspectRatio(for: item)
                 )
-                    .contextMenu {
-                        Button(item.isFavorite ? "取消收藏" : "收藏") {
-                            item.isFavorite.toggle()
-                            save()
-                        }
-                        Button("分享文字 + 链接") {
-                            shareItems = SharePayload.textAndLinkItems(for: item)
-                        }
-                        Button("分享媒体文件") {
-                            shareItems = Self.sharePayload(for: item)
-                        }
-                        if item.needsRetry {
-                            Button("重新下载") {
-                                MediaRetryService.enqueueRetry(item: item, in: modelContext)
-                                alertMessage = "已重新加入下载队列"
-                            }
-                        }
-                        Button("删除到最近删除", role: .destructive) {
-                            LibraryRepository.shared.trash(item: item, in: modelContext)
-                        }
-                    }
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                Button(item.isFavorite ? "取消收藏" : "收藏") {
+                    item.isFavorite.toggle()
+                    save()
+                }
+                Button("分享文字 + 链接") {
+                    shareItems = SharePayload.textAndLinkItems(for: item)
+                }
+                Button("分享媒体文件") {
+                    shareItems = Self.sharePayload(for: item)
+                }
+                if item.needsRetry {
+                    Button("重新下载") {
+                        MediaRetryService.enqueueRetry(item: item, in: modelContext)
+                        alertMessage = "已重新加入下载队列"
+                    }
+                }
+                Button("删除到最近删除", role: .destructive) {
+                    LibraryRepository.shared.trash(item: item, in: modelContext)
+                }
+            }
         }
     }
 

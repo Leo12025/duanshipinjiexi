@@ -79,3 +79,84 @@ private struct PlatformLoginWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
 }
+
+struct VerificationWebView: View {
+    let url: URL
+    let onCancel: () -> Void
+    let onDone: (WebViewRenderResult) -> Void
+    var title: String = "完成验证"
+    var doneTitle: String = "完成并抓取"
+
+    @State private var webView: WKWebView?
+
+    var body: some View {
+        NavigationStack {
+            VerificationWebViewContainer(url: url, webView: $webView)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消", action: onCancel)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(doneTitle) { capture() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+        }
+    }
+
+    private func capture() {
+        guard let webView else {
+            onDone((html: "", url: url, capturedJSON: []))
+            return
+        }
+        let script = """
+        (() => ({
+          html: document.documentElement.outerHTML,
+          url: location.href,
+          captured: window.__douyinCapturedJSON || []
+        }))()
+        """
+        webView.evaluateJavaScript(script) { result, _ in
+            guard let dict = result as? [String: Any] else {
+                onDone((html: "", url: url, capturedJSON: []))
+                return
+            }
+            let finalURL = URL(string: dict["url"] as? String ?? "") ?? webView.url ?? url
+            onDone((
+                html: dict["html"] as? String ?? "",
+                url: finalURL,
+                capturedJSON: dict["captured"] as? [String] ?? []
+            ))
+        }
+    }
+}
+
+private struct VerificationWebViewContainer: UIViewRepresentable {
+    let url: URL
+    @Binding var webView: WKWebView?
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: WebViewPageLoader.captureScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            )
+        )
+        let pageView = WKWebView(frame: .zero, configuration: configuration)
+        let host = url.host()?.lowercased() ?? ""
+        if host.contains("douyin") || host.contains("iesdouyin")
+            || host.contains("xiaohongshu") || host.contains("xhslink") {
+            pageView.customUserAgent = NetworkClient.mobileUserAgent
+        }
+        pageView.load(URLRequest(url: url))
+        webView = pageView
+        return pageView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+}

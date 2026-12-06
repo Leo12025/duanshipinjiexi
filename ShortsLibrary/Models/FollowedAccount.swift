@@ -9,6 +9,7 @@ final class FollowedAccount {
     var secUserId: String?
     var displayName: String
     var remark: String?
+    var bio: String?
     var groupName: String?
     var avatarURLString: String?
     var avatarPHash: String?
@@ -27,6 +28,7 @@ final class FollowedAccount {
         secUserId: String? = nil,
         displayName: String,
         remark: String? = nil,
+        bio: String? = nil,
         groupName: String? = nil,
         avatarURLString: String? = nil,
         profileURLString: String? = nil,
@@ -40,6 +42,7 @@ final class FollowedAccount {
         self.secUserId = secUserId
         self.displayName = displayName
         self.remark = remark
+        self.bio = bio
         self.groupName = groupName
         self.avatarURLString = avatarURLString
         self.profileURLString = profileURLString

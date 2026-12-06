@@ -7,6 +7,7 @@ struct CreatorDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @Bindable var creator: Creator
+    @Binding var path: NavigationPath
     @Query(sort: \LibraryItem.createdAt, order: .reverse) private var allItems: [LibraryItem]
 
     @State private var editingAccount: FollowedAccount?
@@ -14,7 +15,16 @@ struct CreatorDetailView: View {
     @State private var showingCreatorMerge = false
     @State private var isRefreshing = false
     @State private var remarkSuggestion: RemarkSuggestion?
+    @State private var verificationRequest: VerificationRequest?
+    @State private var verificationAttempted = false
+    @State private var previewURL: URL?
     @State private var toast: String?
+
+    private struct VerificationRequest: Identifiable {
+        let id = UUID()
+        let url: URL
+        let accountID: UUID
+    }
 
     private struct RemarkSuggestion {
         let localNote: String
@@ -41,14 +51,107 @@ struct CreatorDetailView: View {
         )
     }
 
+    private var profileHeader: some View {
+        VStack(spacing: 10) {
+            ZStack(alignment: .bottomLeading) {
+                if let cover = creator.selectedCoverItem {
+                    MediaThumbnail(item: cover)
+                        .opacity(0.62)
+                } else {
+                    LinearGradient(
+                        colors: [Color.accentColor.opacity(0.34), Color.accentColor.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.42)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(creator.name)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .shadow(radius: 2)
+                    if !creator.displayNote.isEmpty {
+                        Text(creator.displayNote)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(2)
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(creator.accounts.prefix(4)) { account in
+                            PlatformBadge(source: account.platformEnum)
+                        }
+                        Text("\(creator.accounts.count) 平台 · \(items.count) 作品")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+                .padding(14)
+            }
+            .frame(height: 164)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                CreatorAvatarView(
+                    name: creator.name,
+                    avatarURLString: creator.preferredAvatarURLString
+                )
+                .frame(width: 58, height: 58)
+                .overlay {
+                    Circle().stroke(Color.white.opacity(0.75), lineWidth: 2)
+                }
+                .shadow(radius: 4)
+                .padding(12)
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+        .listRowBackground(Color.clear)
+    }
+
     private var profileSection: some View {
         Section("资料") {
             TextField("备注", text: noteBinding)
+            coverMenu
             if !creator.aliases.isEmpty {
                 LabeledContent("别名", value: creator.aliases.joined(separator: " / "))
             }
             LabeledContent("更新于", value: creator.updatedAt.formatted(date: .abbreviated, time: .shortened))
         }
+    }
+
+    private var coverMenu: some View {
+        Menu {
+            Button {
+                clearCover()
+            } label: {
+                Label("显示头像", systemImage: creator.coverItemID == nil ? "checkmark" : "person.crop.circle")
+            }
+            ForEach(items) { item in
+                Button {
+                    setCover(item)
+                } label: {
+                    Label(item.title, systemImage: creator.coverItemID == item.id ? "checkmark" : "photo")
+                }
+            }
+        } label: {
+            HStack {
+                Text("封面")
+                Spacer()
+                Text(coverLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var coverLabel: String {
+        creator.selectedCoverItem?.title ?? "头像"
     }
 
     private var accountsSection: some View {
@@ -61,6 +164,7 @@ struct CreatorDetailView: View {
                     onSplit: { splitAccount = account },
                     onEdit: { editingAccount = account },
                     onCopy: { toast = "主页链接已复制" },
+                    onOpenInApp: { previewURL = canonicalURL(for: account) },
                     onRefresh: { startRefresh(account) }
                 )
             }
@@ -73,8 +177,26 @@ struct CreatorDetailView: View {
                 Text("还没有关联到视频/图文")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(items) { item in
-                    CreatorItemRow(item: item) { unlink(item) }
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 12
+                ) {
+                    ForEach(items) { item in
+                        Button {
+                            path.append(item)
+                        } label: {
+                            CreatorWorkCard(item: item, isCover: creator.coverItemID == item.id)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                setCover(item)
+                            } label: {
+                                Label("设为封面", systemImage: "photo")
+                            }
+                            Button("取消关联", role: .destructive) { unlink(item) }
+                        }
+                    }
                 }
             }
         } header: {
@@ -85,7 +207,13 @@ struct CreatorDetailView: View {
     private var organizationSection: some View {
         Section("整理") {
             Button("合并到其他创作者") { showingCreatorMerge = true }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.primary)
             Button("清除不再提示记录") { clearFeedback() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.primary)
             Text("合并会转移账号与视频，并保留目标创作者的备注。拆分可在平台账号中点击“移出创作者”，单条视频可点击“取消关联”。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -96,6 +224,9 @@ struct CreatorDetailView: View {
         Section("AI") {
             Button("AI 补充资料") { Task { await generateRemark() } }
                 .disabled(Self.aiDisabled)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(.primary)
             if Self.aiDisabled {
                 Text("需先在「我的」→「AI 解析设置」中开启账号识别辅助并允许上传")
                     .font(.caption2)
@@ -147,6 +278,7 @@ struct CreatorDetailView: View {
 
     var body: some View {
         List {
+            profileHeader
             profileSection
             accountsSection
             savedItemsSection
@@ -154,14 +286,38 @@ struct CreatorDetailView: View {
             aiSection
         }
         .navigationTitle(creator.name)
-        .navigationDestination(for: LibraryItem.self) { item in
-            ItemDetailView(item: item)
-        }
+            .navigationDestination(for: LibraryItem.self) { item in
+                ItemDetailView(item: item, path: $path)
+            }
         .sheet(item: $editingAccount) { account in
             AccountEditView(account: account)
         }
         .sheet(isPresented: $showingCreatorMerge) {
             creatorMergeSheet
+        }
+        .sheet(item: $verificationRequest) { request in
+            VerificationWebView(
+                url: request.url,
+                onCancel: {
+                    verificationRequest = nil
+                    verificationAttempted = false
+                },
+                onDone: { finishVerification(with: $0, request: request) }
+            )
+        }
+        .sheet(isPresented: Binding(
+            get: { previewURL != nil },
+            set: { if !$0 { previewURL = nil } }
+        )) {
+            if let previewURL {
+                VerificationWebView(
+                    url: previewURL,
+                    onCancel: { self.previewURL = nil },
+                    onDone: { _ in self.previewURL = nil },
+                    title: "网页预览",
+                    doneTitle: "完成"
+                )
+            }
         }
         .alert("AI 备注建议", isPresented: remarkAlertBinding) {
             remarkAlertActions
@@ -188,9 +344,26 @@ struct CreatorDetailView: View {
 
     private func unlink(_ item: LibraryItem) {
         guard item.creator?.id == creator.id else { return }
+        if creator.coverItemID == item.id { creator.coverItemID = nil }
         CreatorRepository.unlink(item: item, from: creator, in: modelContext)
         try? modelContext.save()
         toast = "已取消与该创作者的关联，视频/图文已保留"
+    }
+
+    private func setCover(_ item: LibraryItem) {
+        guard item.creator?.id == creator.id else { return }
+        creator.coverItemID = item.id
+        creator.updatedAt = Date()
+        try? modelContext.save()
+        toast = "已将「\(item.title)」设为封面"
+    }
+
+    private func clearCover() {
+        guard creator.coverItemID != nil else { return }
+        creator.coverItemID = nil
+        creator.updatedAt = Date()
+        try? modelContext.save()
+        toast = "已恢复显示创作者头像"
     }
 
     private func clearFeedback() {
@@ -230,6 +403,10 @@ struct CreatorDetailView: View {
     }
 
     private func refreshStoredProfileURLs() {
+        if let coverItemID = creator.coverItemID,
+           !items.contains(where: { $0.id == coverItemID && !$0.isTrashed }) {
+            creator.coverItemID = nil
+        }
         for account in creator.accounts {
             guard let url = canonicalURL(for: account),
                   account.profileURLString != url.absoluteString else { continue }
@@ -238,11 +415,19 @@ struct CreatorDetailView: View {
         try? modelContext.save()
     }
 
+    @MainActor
     private func refresh(_ account: FollowedAccount) async {
         guard let url = canonicalURL(for: account) else {
             toast = "缺少可用的主页 ID，请先编辑账号"
             return
         }
+        verificationAttempted = false
+        if Self.needsInAppVerification(url) {
+            verificationAttempted = true
+            verificationRequest = VerificationRequest(url: url, accountID: account.id)
+            return
+        }
+
         isRefreshing = true
         defer { isRefreshing = false }
         do {
@@ -251,7 +436,56 @@ struct CreatorDetailView: View {
             try? modelContext.save()
             toast = "主页资料已刷新"
         } catch {
-            toast = error.localizedDescription
+            if case AppError.verificationRequired = error, !verificationAttempted {
+                verificationAttempted = true
+                verificationRequest = VerificationRequest(url: url, accountID: account.id)
+            } else {
+                toast = error.localizedDescription
+            }
+        }
+    }
+
+    private static func needsInAppVerification(_ url: URL) -> Bool {
+        let host = url.host()?.lowercased() ?? ""
+        return host.contains("xiaohongshu") || host.contains("xhslink")
+            || host.contains("douyin") || host.contains("iesdouyin")
+    }
+
+    @MainActor
+    private func finishVerification(with result: WebViewRenderResult, request: VerificationRequest) {
+        verificationRequest = nil
+        verificationAttempted = false
+        guard creator.accounts.contains(where: { $0.id == request.accountID }) else {
+            toast = "账号已不存在，无法重试刷新"
+            return
+        }
+
+        let parseURL: URL
+        if ProfileParserRegistry.parser(for: result.url) != nil {
+            parseURL = result.url
+        } else if ProfileParserRegistry.parser(for: request.url) != nil {
+            parseURL = request.url
+        } else {
+            toast = "主页链接无效，无法抓取"
+            return
+        }
+
+        isRefreshing = true
+        Task {
+            defer { isRefreshing = false }
+            do {
+                let updated = try await FollowProfileService.ingest(
+                    url: parseURL,
+                    html: result.html,
+                    capturedJSON: result.capturedJSON,
+                    in: modelContext
+                )
+                if updated.creator == nil { updated.creator = creator }
+                try? modelContext.save()
+                toast = "主页资料已刷新"
+            } catch {
+                toast = error.localizedDescription
+            }
         }
     }
 
@@ -280,29 +514,43 @@ struct CreatorDetailView: View {
     }
 }
 
-private struct CreatorItemRow: View {
+private struct CreatorWorkCard: View {
     let item: LibraryItem
-    let onUnlink: () -> Void
+    let isCover: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            NavigationLink(value: item) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(.subheadline)
-                        .lineLimit(2)
-                    Text("\(item.sourceEnum.displayName) · \(item.kindEnum.displayName)")
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                MediaThumbnail(item: item)
+                if isCover {
+                    Image(systemName: "star.fill")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.yellow)
+                        .padding(5)
+                        .background(.black.opacity(0.45), in: Circle())
+                        .padding(6)
                 }
             }
-            Button(action: onUnlink) {
-                Image(systemName: "link.badge.xmark")
+            .frame(height: 92)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            Text(item.title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            HStack(spacing: 6) {
+                PlatformBadge(source: item.sourceEnum)
+                Text(item.kindEnum.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.borderless)
-            .font(.caption)
-            .accessibilityLabel("取消关联")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -313,6 +561,7 @@ private struct CreatorAccountRow: View {
     let onSplit: () -> Void
     let onEdit: () -> Void
     let onCopy: () -> Void
+    let onOpenInApp: () -> Void
     let onRefresh: () -> Void
 
     var body: some View {
@@ -333,6 +582,12 @@ private struct CreatorAccountRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if let bio = account.bio, !bio.isEmpty {
+                Text("简介：\(bio)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
             if let remark = account.remark, !remark.isEmpty {
                 Text("备注：\(remark)")
                     .font(.caption)
@@ -344,9 +599,13 @@ private struct CreatorAccountRow: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 12) {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 72), spacing: 8, alignment: .leading)],
+            alignment: .leading,
+            spacing: 8
+        ) {
             if let url = profileURL {
-                Link("打开主页", destination: url)
+                Button("打开主页", action: onOpenInApp)
                     .font(.caption)
                 Button("复制") {
                     UIPasteboard.general.string = url.absoluteString
@@ -362,6 +621,9 @@ private struct CreatorAccountRow: View {
             Button("编辑", action: onEdit)
                 .font(.caption)
         }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(.primary)
     }
 }
 

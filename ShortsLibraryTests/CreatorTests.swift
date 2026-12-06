@@ -386,4 +386,161 @@ final class CreatorLinkingTests: XCTestCase {
         XCTAssertEqual(media?.isProfile, false)
         XCTAssertEqual(media?.source, .douyin)
     }
+
+    func testDetectKindRecognizesCreatorHomepagesForAllPlatforms() {
+        let profiles: [(String, MediaSource)] = [
+            ("https://www.douyin.com/user/MS4wLjABAAAA_demo", .douyin),
+            ("https://www.kuaishou.com/profile/3xTestUser123", .kuaishou),
+            ("https://www.xiaohongshu.com/user/profile/5f1234567890abcdef", .xiaohongshu),
+            ("https://space.bilibili.com/123456", .bilibili),
+            ("https://channels.weixin.qq.com/finder-preview/v2_abc123XYZ", .wechatChannels)
+        ]
+        for (urlString, source) in profiles {
+            let kind = LinkIngestService.detectKind(in: "主页：\(urlString)")
+            XCTAssertEqual(kind?.isProfile, true, urlString)
+            XCTAssertEqual(kind?.source, source, urlString)
+        }
+    }
+
+    func testMediaParserRejectsDouyinProfilePath() {
+        let profileURL = URL(string: "https://www.douyin.com/user/MS4wLjABAAAA_demo")!
+        XCTAssertNil(ParserRegistry.parser(for: profileURL))
+        XCTAssertNotNil(ProfileParserRegistry.parser(for: profileURL))
+
+        let videoURL = URL(string: "https://www.douyin.com/video/7123456789012345678")!
+        XCTAssertNotNil(ParserRegistry.parser(for: videoURL))
+    }
+
+    func testDetectKindKeepsMediaLinksAsMedia() {
+        let mediaLinks = [
+            "https://www.douyin.com/video/7123456789012345678",
+            "https://www.bilibili.com/video/BV1xx411c7mD",
+            "https://www.xiaohongshu.com/explore/65abc123"
+        ]
+        for link in mediaLinks {
+            let kind = LinkIngestService.detectKind(in: link)
+            XCTAssertEqual(kind?.isProfile, false, link)
+        }
+    }
+
+    func testWechatChannelsCanonicalProfileURLIsSupported() {
+        guard let url = ProfileURLBuilder.canonicalURL(for: .wechatChannels, userID: "v2_abc123XYZ") else {
+            XCTFail("未生成视频号主页链接")
+            return
+        }
+        XCTAssertNotNil(ProfileParserRegistry.parser(for: url))
+        XCTAssertTrue(ProfileURLBuilder.isAllowed(url, for: .wechatChannels))
+    }
+
+    func testAvatarHashGrayscaleDoesNotOverflow() {
+        XCTAssertEqual(FollowSimilarity.grayscaleByte(255, 255, 255), 255)
+        XCTAssertEqual(FollowSimilarity.grayscaleByte(0, 0, 0), 0)
+        XCTAssertEqual(FollowSimilarity.grayscaleByte(255, 0, 0), 76)
+    }
+
+    func testCreatorUsesAccountAvatarAndSelectedCover() throws {
+        let context = try makeContext()
+        let creator = Creator(name: "张三")
+        context.insert(creator)
+        let account = FollowedAccount(
+            platform: .douyin,
+            platformUserId: "avatar_uid",
+            displayName: "张三",
+            avatarURLString: "https://cdn.example.com/avatar.jpg",
+            creator: creator
+        )
+        context.insert(account)
+        let item = makeItem(context: context)
+        CreatorRepository.link(item: item, to: creator, source: "manual", in: context)
+        creator.coverItemID = item.id
+        try context.save()
+
+        XCTAssertEqual(creator.preferredAvatarURLString, "https://cdn.example.com/avatar.jpg")
+        XCTAssertEqual(creator.selectedCoverItem?.id, item.id)
+    }
+
+    func testProfileParserReadsXiaohongshuAvatar() throws {
+        guard let parser = ProfileParserRegistry.parser(
+            for: URL(string: "https://www.xiaohongshu.com/user/profile/5f1234567890abcdef")!
+        ) else {
+            XCTFail("未找到小红书主页解析器")
+            return
+        }
+        let html = #"""
+        <html><body>{"nickname":"小红书用户","avatar":"https:\/\/sns-avatar-qc.xhscdn.com\/avatar\/abc.jpg"}</body></html>
+        """#
+        let profile = try parser.parse(
+            url: URL(string: "https://www.xiaohongshu.com/user/profile/5f1234567890abcdef")!,
+            html: html,
+            capturedJSON: []
+        )
+        XCTAssertEqual(profile.avatarURLString, "https://sns-avatar-qc.xhscdn.com/avatar/abc.jpg")
+    }
+
+    func testUpsertAccountUpdatesAvatarOnRefresh() throws {
+        let context = try makeContext()
+        let account = FollowedAccount(
+            platform: .xiaohongshu,
+            platformUserId: "xhs_uid",
+            displayName: "旧昵称"
+        )
+        context.insert(account)
+
+        let candidate = AccountCandidate(
+            platform: .xiaohongshu,
+            platformUserId: "xhs_uid",
+            displayName: "新昵称",
+            avatarURLString: "https://sns-avatar-qc.xhscdn.com/avatar/new.jpg",
+            confidence: 100,
+            reason: "主页解析",
+            source: "profile"
+        )
+        _ = CreatorRepository.upsertAccount(from: candidate, in: context, source: .profile)
+        try context.save()
+
+        XCTAssertEqual(account.displayName, "新昵称")
+        XCTAssertEqual(account.avatarURLString, "https://sns-avatar-qc.xhscdn.com/avatar/new.jpg")
+    }
+
+    func testBackupRestoresCreatorCoverItemID() throws {
+        let context = try makeContext()
+        let creatorID = UUID()
+        let coverItemID = UUID()
+        let creator = Creator(name: "张三")
+        creator.id = creatorID
+        creator.createdAt = Date().addingTimeInterval(-3600)
+        creator.updatedAt = Date().addingTimeInterval(-3600)
+        context.insert(creator)
+        try context.save()
+
+        let backup: [String: Any] = [
+            "version": 3,
+            "exportedAt": ISO8601DateFormatter().string(from: Date()),
+            "items": NSNull(),
+            "creators": [[
+                "id": creatorID.uuidString,
+                "name": "张三",
+                "note": NSNull(),
+                "aliases": [],
+                "avatarPHash": NSNull(),
+                "coverItemID": coverItemID.uuidString,
+                "accountIDs": [],
+                "itemIDs": [],
+                "createdAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-7200)),
+                "updatedAt": ISO8601DateFormatter().string(from: Date())
+            ]],
+            "accounts": [],
+            "pendingCandidates": [],
+            "feedbacks": []
+        ]
+        let data = try JSONSerialization.data(withJSONObject: backup)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("creator-cover-\(UUID().uuidString).json")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try LibraryBackup.restore(from: url, in: context)
+
+        XCTAssertEqual(creator.coverItemID, coverItemID)
+    }
 }

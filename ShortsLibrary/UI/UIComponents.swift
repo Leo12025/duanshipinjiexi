@@ -334,3 +334,62 @@ struct MediaThumbnail: View {
         return nil
     }
 }
+
+private enum AvatarImageCache {
+    static let shared = NSCache<NSString, UIImage>()
+}
+
+struct CreatorAvatarView: View {
+    let name: String
+    let avatarURLString: String?
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder
+            }
+        }
+        .clipShape(Circle())
+        .task(id: validURL?.absoluteString) { await loadImage() }
+    }
+
+    private var validURL: URL? {
+        guard let raw = avatarURLString?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+
+    private func loadImage() async {
+        guard let url = validURL else { return }
+        let key = url.absoluteString as NSString
+        if let cached = AvatarImageCache.shared.object(forKey: key) {
+            await MainActor.run { image = cached }
+            return
+        }
+        do {
+            let data = try await NetworkClient.shared.imageData(from: url)
+            guard let decoded = UIImage(data: data) else { return }
+            AvatarImageCache.shared.setObject(decoded, forKey: key)
+            await MainActor.run { image = decoded }
+        } catch {
+            await MainActor.run { image = nil }
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Color.accentColor.opacity(0.18)
+            Text(String(name.prefix(1)))
+                .font(.headline)
+                .foregroundStyle(Color.accentColor)
+        }
+    }
+}

@@ -212,19 +212,29 @@ struct PostParseLinkView: View {
 
     @MainActor
     private func ingestProfile(_ pending: PendingAccountCandidate) {
-        guard let urlString = pending.profileURLString,
-              let url = URL(string: urlString) else {
-            toast = "主页链接无效"
+        guard !isFetchingProfile else { return }
+
+        let candidate = AccountCandidate(pending)
+        let pendingID = candidate.id
+        let itemID = candidate.itemID
+        let urlString = candidate.profileURLString?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let url = URL(string: urlString),
+              let parser = ProfileParserRegistry.parser(for: url),
+              ProfileURLBuilder.isAllowed(url, for: parser.source) else {
+            toast = "主页链接无效或暂不支持该平台"
             return
         }
+
         isFetchingProfile = true
-        Task {
+        Task { @MainActor in
             defer { isFetchingProfile = false }
             do {
                 let account = try await FollowProfileService.ingest(url: url, in: modelContext)
-                if let itemID = pending.itemID {
-                    let predicate = #Predicate<LibraryItem> { $0.id == itemID }
-                    if let item = (try? modelContext.fetch(FetchDescriptor(predicate: predicate)))?.first {
+
+                if let itemID {
+                    let items = (try? modelContext.fetch(FetchDescriptor<LibraryItem>())) ?? []
+                    if let item = items.first(where: { $0.id == itemID }) {
                         CreatorRepository.link(
                             item: item,
                             to: account,
@@ -234,7 +244,11 @@ struct PostParseLinkView: View {
                         )
                     }
                 }
-                pending.status = "resolved"
+
+                let allPending = (try? modelContext.fetch(FetchDescriptor<PendingAccountCandidate>())) ?? []
+                for stored in allPending where stored.id == pendingID {
+                    stored.status = "resolved"
+                }
                 try? modelContext.save()
                 reload()
                 toast = "已保存主页并关联视频：\(account.displayName)"

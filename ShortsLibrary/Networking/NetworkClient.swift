@@ -29,6 +29,34 @@ final class NetworkClient {
         return initial
     }
 
+    func imageData(from url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.setValue(Self.userAgent(for: url), forHTTPHeaderField: "User-Agent")
+        request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        if let referer = Self.referer(for: url) {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw AppError.parsingFailed("无效的图片响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw AppError.badStatus(http.statusCode)
+        }
+        return data
+    }
+
+    private static func referer(for url: URL) -> String? {
+        let host = url.host()?.lowercased() ?? ""
+        if host.contains("xiaohongshu") || host.contains("xhscdn") { return "https://www.xiaohongshu.com/" }
+        if host.contains("douyin") || host.contains("iesdouyin") { return "https://www.douyin.com/" }
+        if host.contains("kuaishou") || host.contains("chenzhongtech") || host.contains("gifshow") { return "https://www.kuaishou.com/" }
+        if host.contains("bilibili") { return "https://www.bilibili.com/" }
+        if host.contains("weixin.qq.com") || host.contains("video.qq.com") { return "https://channels.weixin.qq.com/" }
+        return nil
+    }
+
     private func fetchHTML(from url: URL, userAgent: String) async throws -> (String, URL) {
         var request = URLRequest(url: url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")

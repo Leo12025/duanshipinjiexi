@@ -7,6 +7,7 @@ struct ItemDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @Bindable var item: LibraryItem
+    @Binding var path: NavigationPath
 
     @State private var showingActivity = false
     @State private var showingTextLinkShare = false
@@ -89,7 +90,7 @@ struct ItemDetailView: View {
             ActivityView(items: SharePayload.textAndLinkItems(for: item))
         }
         .navigationDestination(for: Creator.self) { creator in
-            CreatorDetailView(creator: creator)
+            CreatorDetailView(creator: creator, path: $path)
         }
         .sheet(isPresented: $showingCreatorPicker) {
             CreatorPickerView(itemID: item.id)
@@ -163,7 +164,9 @@ struct ItemDetailView: View {
     private var creatorSection: some View {
         if let creator = item.creator {
             HStack(spacing: 12) {
-                NavigationLink(value: creator) {
+                Button {
+                    path.append(creator)
+                } label: {
                     Label("创作者：\(creator.name)", systemImage: "person")
                 }
                 Button("更正关联") { showingCreatorPicker = true }

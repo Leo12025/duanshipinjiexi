@@ -46,7 +46,7 @@ enum ProfileURLBuilder {
         case .kuaishou: return ["kuaishou.com", "chenzhongtech.com", "gifshow.com"]
         case .xiaohongshu: return ["xiaohongshu.com", "xhslink.com", "xhslink.cn"]
         case .bilibili: return ["bilibili.com", "b23.tv"]
-        case .wechatChannels: return ["weixin.qq.com", "finder.video.qq.com", "video.qq.com"]
+        case .wechatChannels: return ["weixin.qq.com", "channels.weixin.qq.com", "finder.video.qq.com", "video.qq.com"]
         }
     }
 }

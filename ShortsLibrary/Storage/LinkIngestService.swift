@@ -69,11 +69,11 @@ enum LinkIngestService {
     }
 
     static func detectKind(url: URL) -> DetectedLinkKind? {
-        if let parser = ParserRegistry.parser(for: url) {
-            return .media(source: parser.source)
-        }
         if let parser = ProfileParserRegistry.parser(for: url) {
             return .profile(source: parser.source)
+        }
+        if let parser = ParserRegistry.parser(for: url) {
+            return .media(source: parser.source)
         }
         return nil
     }
@@ -117,6 +117,9 @@ enum LinkIngestService {
     ) async throws -> IngestOutcome {
         guard let parser = ParserRegistry.parser(for: url) else {
             throw AppError.unsupportedPlatform(url.host() ?? "未知")
+        }
+        if ProfileParserRegistry.parser(for: url) != nil {
+            throw AppError.parsingFailed("这是创作者主页链接，请使用主页解析")
         }
         onStage?("已识别 \(parser.source.displayName) 链接，正在准备解析…")
 

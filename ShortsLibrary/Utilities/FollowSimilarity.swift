@@ -83,7 +83,7 @@ enum FollowSimilarity {
     static func avatarHash(from url: URL) async -> String? {
         let data: Data
         do {
-            (data, _) = try await URLSession.shared.data(from: url)
+            data = try await NetworkClient.shared.imageData(from: url)
         } catch {
             return nil
         }
@@ -96,16 +96,22 @@ enum FollowSimilarity {
             context.draw(cg, in: CGRect(origin: .zero, size: size))
             guard let resized = UIGraphicsGetImageFromCurrentImageContext()?.cgImage,
                   let raw = resized.dataProvider?.data,
-                  let pointer = CFDataGetBytePtr(raw) else { return nil }
+                  let pointer = CFDataGetBytePtr(raw),
+                  CFDataGetLength(raw) >= 8 * 8 * 4 else { return nil }
 
             var grays: [UInt8] = []
             for index in 0..<(8 * 8) {
                 let offset = index * 4
-                grays.append((pointer[offset] * 30 + pointer[offset + 1] * 59 + pointer[offset + 2] * 11) / 100)
+                grays.append(Self.grayscaleByte(pointer[offset], pointer[offset + 1], pointer[offset + 2]))
             }
             let average = grays.reduce(0) { $0 + Int($1) } / grays.count
             return String(grays.map { $0 > UInt8(average) ? "1" : "0" })
         }
+    }
+
+    static func grayscaleByte(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> UInt8 {
+        let weighted = Int(red) * 30 + Int(green) * 59 + Int(blue) * 11
+        return UInt8(weighted / 100)
     }
 
     private static func pair(

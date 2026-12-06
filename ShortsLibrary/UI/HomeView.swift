@@ -20,6 +20,7 @@ struct HomeView: View {
 
     @ObservedObject private var queue = DownloadQueue.shared
 
+    @State private var path = NavigationPath()
     @State private var inputText = ""
     @State private var parseMode: ParseMode = .auto
     @State private var recentSegment: RecentSegment = .media
@@ -32,6 +33,10 @@ struct HomeView: View {
     @State private var showingQueue = false
     @State private var showingPostParse = false
     @State private var postParseIDs: [UUID] = []
+    @State private var showingVerification = false
+    @State private var verificationURL: URL?
+    @State private var verificationInput: String?
+    @State private var verificationAttempted = false
 
     private enum ParseMode: Equatable {
         case auto
@@ -139,7 +144,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
@@ -154,16 +159,30 @@ struct HomeView: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: LibraryItem.self) { item in
-                ItemDetailView(item: item)
+                ItemDetailView(item: item, path: $path)
             }
             .navigationDestination(for: Creator.self) { creator in
-                CreatorDetailView(creator: creator)
+                CreatorDetailView(creator: creator, path: $path)
             }
             .sheet(isPresented: $showingQueue) {
                 DownloadQueueView()
             }
             .sheet(isPresented: $showingPostParse) {
                 PostParseLinkView(candidateIDs: postParseIDs)
+            }
+            .sheet(isPresented: $showingVerification) {
+                if let verificationURL {
+                    VerificationWebView(
+                        url: verificationURL,
+                        onCancel: {
+                            showingVerification = false
+                            verificationAttempted = false
+                        },
+                        onDone: { result in
+                            Task { await finishVerification(with: result) }
+                        }
+                    )
+                }
             }
             .onAppear { consumeExternalInput() }
             .onChange(of: externalInput) { _, _ in consumeExternalInput() }
@@ -420,7 +439,9 @@ struct HomeView: View {
         } else {
             VStack(spacing: 8) {
                 ForEach(recentItems) { item in
-                    NavigationLink(value: item) {
+                    Button {
+                        path.append(item)
+                    } label: {
                         HomeRecentMediaRow(item: item)
                     }
                     .buttonStyle(.plain)
@@ -444,7 +465,9 @@ struct HomeView: View {
         } else {
             VStack(spacing: 8) {
                 ForEach(recentCreators) { creator in
-                    NavigationLink(value: creator) {
+                    Button {
+                        path.append(creator)
+                    } label: {
                         HomeRecentCreatorRow(creator: creator)
                     }
                     .buttonStyle(.plain)
@@ -487,6 +510,19 @@ struct HomeView: View {
     private func ingest(text override: String? = nil) async {
         let textToParse = override ?? trimmedInput
         guard !textToParse.isEmpty else { return }
+        verificationAttempted = false
+
+        if let url = LinkExtractor.firstURL(in: textToParse),
+           Self.needsInAppVerification(url),
+           parseMode == .profile || LinkIngestService.detectKind(url: url)?.isProfile == true {
+            verificationAttempted = true
+            verificationURL = url
+            verificationInput = textToParse
+            showingVerification = true
+            parseMessage = "请在内置页面完成验证后点击「完成并抓取」"
+            parseFailed = false
+            return
+        }
 
         isParsing = true
         parseMessage = "正在解析链接…"
@@ -535,12 +571,70 @@ struct HomeView: View {
                 inputText = ""
             }
         } catch {
+            if case AppError.verificationRequired = error,
+               !verificationAttempted,
+               let url = LinkExtractor.firstURL(in: textToParse) {
+                verificationAttempted = true
+                verificationURL = url
+                verificationInput = textToParse
+                showingVerification = true
+                parseMessage = "页面需要验证，请在应用内完成后自动重试"
+                parseFailed = false
+                return
+            }
             parseFailed = true
             parseMessage = error.localizedDescription
             if case AppError.loginRequired(let name) = error,
                let platform = PlatformLogin.allCases.first(where: { $0.displayName == name }) {
                 loginRequiredPlatform = platform
             }
+        }
+    }
+
+    private static func needsInAppVerification(_ url: URL) -> Bool {
+        let host = url.host()?.lowercased() ?? ""
+        return host.contains("xiaohongshu") || host.contains("xhslink")
+            || host.contains("douyin") || host.contains("iesdouyin")
+    }
+
+    private func finishVerification(with result: WebViewRenderResult) async {
+        showingVerification = false
+        let text = verificationInput
+        verificationURL = nil
+        verificationInput = nil
+        guard let text,
+              let originalURL = LinkExtractor.firstURL(in: text) else { return }
+
+        let parseURL: URL
+        if ProfileParserRegistry.parser(for: result.url) != nil {
+            parseURL = result.url
+        } else if ProfileParserRegistry.parser(for: originalURL) != nil {
+            parseURL = originalURL
+        } else {
+            parseFailed = true
+            parseMessage = "主页链接无效，无法抓取"
+            return
+        }
+
+        isParsing = true
+        parseMessage = "正在解析创作者主页…"
+        parseFailed = false
+        defer { isParsing = false }
+        do {
+            let account = try await FollowProfileService.ingest(
+                url: parseURL,
+                html: result.html,
+                capturedJSON: result.capturedJSON,
+                in: modelContext
+            )
+            savedProfileName = account.displayName
+            parseMessage = "已保存创作者主页：\(account.displayName)"
+            postParseIDs = []
+            showingPostParse = false
+            inputText = ""
+        } catch {
+            parseFailed = true
+            parseMessage = error.localizedDescription
         }
     }
 }
@@ -653,12 +747,10 @@ private struct HomeRecentCreatorRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(Color.accentColor.opacity(0.16))
-                Text(String(creator.name.prefix(1)))
-                    .font(.headline)
-                    .foregroundStyle(Color.accentColor)
-            }
+            CreatorAvatarView(
+                name: creator.name,
+                avatarURLString: creator.preferredAvatarURLString
+            )
             .frame(width: 44, height: 44)
 
             VStack(alignment: .leading, spacing: 4) {

@@ -23,6 +23,7 @@ struct CreatorListView: View {
     @Query(sort: \Creator.updatedAt, order: .reverse)
     private var creators: [Creator]
 
+    @State private var path = NavigationPath()
     @State private var searchText = ""
     @State private var sort: CreatorSort = .updated
     @State private var showingFollows = false
@@ -53,7 +54,7 @@ struct CreatorListView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if filtered.isEmpty {
                     EmptyStateView(
@@ -73,7 +74,9 @@ struct CreatorListView: View {
                             spacing: 12
                         ) {
                             ForEach(filtered) { creator in
-                                NavigationLink(value: creator) {
+                                Button {
+                                    path.append(creator)
+                                } label: {
                                     CreatorCard(creator: creator)
                                 }
                                 .buttonStyle(.plain)
@@ -133,7 +136,7 @@ struct CreatorListView: View {
                 }
             }
             .navigationDestination(for: Creator.self) { creator in
-                CreatorDetailView(creator: creator)
+                CreatorDetailView(creator: creator, path: $path)
             }
             .alert("提示", isPresented: Binding(
                 get: { toast != nil },
@@ -177,14 +180,20 @@ private struct CreatorCard: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                if let item = creator.activeItems.first {
-                    MediaThumbnail(item: item)
-                        .opacity(0.75)
+                if let cover = creator.selectedCoverItem {
+                    MediaThumbnail(item: cover)
+                        .opacity(0.52)
                 }
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                CreatorAvatarView(
+                    name: creator.name,
+                    avatarURLString: creator.preferredAvatarURLString
+                )
+                .frame(width: 58, height: 58)
+                .overlay {
+                    Circle().stroke(Color.white.opacity(0.72), lineWidth: 2)
+                }
+                .shadow(radius: 3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 HStack(spacing: 4) {
                     ForEach(creator.accounts.prefix(3)) { account in
@@ -193,8 +202,8 @@ private struct CreatorCard: View {
                 }
                 .padding(6)
             }
-            .frame(height: 108)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .frame(height: 118)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Text(creator.name)
                 .font(.subheadline.weight(.semibold))

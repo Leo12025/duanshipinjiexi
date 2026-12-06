@@ -8,7 +8,9 @@ enum PublicPageLoader {
         "访问频繁", "操作频繁", "请求过于频繁", "too many requests", "rate limit"
     ]
     private static let verificationMarkers = [
-        "_$jsvmprt", "security verification", "verify yourself", "captcha_challenge", "滑动验证"
+        "_$jsvmprt", "security verification", "verify yourself", "captcha_challenge",
+        "滑动验证", "安全验证", "访问验证", "行为验证", "请完成验证", "完成验证",
+        "请输入验证码", "验证码", "captcha", "verifycode", "verify code", "challenge"
     ]
 
     static func load(url: URL) async throws -> (String, URL) {
@@ -55,13 +57,17 @@ enum PublicPageLoader {
         return (html, result.url)
     }
 
-    private static func ensureNotBlocked(html: String, url: URL) throws {
+    static func ensureNotBlocked(html: String, url: URL) throws {
+        try ensureNotRateLimited(html: html)
+        if verificationMarkers.contains(where: { html.lowercased().contains($0) }) {
+            throw AppError.verificationRequired(platformName(for: url))
+        }
+    }
+
+    static func ensureNotRateLimited(html: String) throws {
         let lower = html.lowercased()
         if rateLimitKeywords.contains(where: { lower.contains($0) }) {
             throw AppError.rateLimited
-        }
-        if verificationMarkers.contains(where: { lower.contains($0) }) {
-            throw AppError.verificationRequired(platformName(for: url))
         }
     }
 

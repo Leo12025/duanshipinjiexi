@@ -104,20 +104,12 @@ struct ProfileView: View {
 
     private var profileHeader: some View {
         HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [.accentColor, .blue],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.title2)
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 56, height: 56)
+            Image("AppLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(radius: 3)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("拾帧")

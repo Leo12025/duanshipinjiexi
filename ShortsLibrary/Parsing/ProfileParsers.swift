@@ -30,7 +30,12 @@ struct ConfiguredProfileParser: ProfilePlatformParser {
 
         let uniqueID = firstValidID(from: text, patterns: patterns(for: uniqueIDKeys))
         let avatar = firstURLString(from: text, avatarKeys: avatarKeys)
-        let bio = firstString(from: text, patterns: patterns(for: ["signature", "bio", "desc", "description"]))
+        let bio = firstString(from: text, patterns: [
+            #""signature"\s*:\s*"((?:[^"\\]|\\.){1,240})""#,
+            #""bio"\s*:\s*"((?:[^"\\]|\\.){1,240})""#,
+            #""desc"\s*:\s*"((?:[^"\\]|\\.){1,240})""#,
+            #""description"\s*:\s*"((?:[^"\\]|\\.){1,240})""#
+        ])
         let profileURL = ProfileURLBuilder.canonicalURL(
             for: source,
             userID: userID,
@@ -84,18 +89,33 @@ struct ConfiguredProfileParser: ProfilePlatformParser {
         let avatarPatterns = avatarKeys.flatMap { key in
             [
                 #""\#(key)"\s*:\s*\{[\s\S]{0,240}?"url_list"\s*:\s*\[\s*"([^"]+)""#,
+                #""\#(key)"\s*:\s*\{[\s\S]{0,240}?"url"\s*:\s*"([^"]+)""#,
+                #""\#(key)"\s*:\s*\[\s*"([^"]+)""#,
                 #""\#(key)"\s*:\s*"([^"]+)""#
             ]
-        } + [#"url_list"\s*:\s*\[\s*"([^"]+)""#]
+        } + [
+            #"url_list"\s*:\s*\[\s*"([^"]+)""#,
+            #"<img[^>]*class=["']?[^"']*avatar[^"']*["']?[^>]*src=["']([^"']+)["']"#,
+            #"<img[^>]*src=["']([^"']+)["'][^>]*class=["']?[^"']*avatar[^"']*["']?#"#
+        ]
 
-        for pattern in avatarPatterns {
-            guard let raw = firstCapture(pattern: pattern, in: text) else { continue }
-            let value = decodeJSONString(raw)
-            if let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                return url.absoluteString
-            }
+        let candidates = avatarPatterns.compactMap { pattern -> String? in
+            guard let raw = firstCapture(pattern: pattern, in: text) else { return nil }
+            let decoded = decodeJSONString(raw)
+            let value = decoded.hasPrefix("//") ? "https:" + decoded : decoded
+            guard let url = URL(string: value),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            return url.absoluteString
         }
-        return nil
+        return candidates.first(where: isAvatarURL) ?? candidates.first
+    }
+
+    private func isAvatarURL(_ value: String) -> Bool {
+        guard let url = URL(string: value) else { return false }
+        let target = "\(url.host() ?? "")\(url.path)"
+        return ["avatar", "face", "head", "profile"].contains { marker in
+            target.localizedCaseInsensitiveContains(marker)
+        }
     }
 
     private func decodeJSONString(_ raw: String) -> String {

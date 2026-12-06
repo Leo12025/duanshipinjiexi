@@ -8,6 +8,7 @@ final class Creator {
     var note: String?
     var aliases: [String] = []
     var avatarPHash: String?
+    var coverItemID: UUID?
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -24,6 +25,22 @@ final class Creator {
 
     var displayNote: String {
         (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var preferredAvatarURLString: String? {
+        for account in accounts {
+            guard let raw = account.avatarURLString?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  let url = URL(string: raw),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { continue }
+            return raw
+        }
+        return nil
+    }
+
+    var selectedCoverItem: LibraryItem? {
+        guard let coverItemID else { return nil }
+        return items.first { $0.id == coverItemID && !$0.isTrashed }
     }
 
     func addAlias(_ value: String?) {

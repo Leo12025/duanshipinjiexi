@@ -83,6 +83,13 @@ enum CreatorRepository {
                 existing.creator?.addAlias(existing.displayName)
             }
             existing.displayName = candidate.displayName
+            if let secUserID = candidate.secUserId, !secUserID.isEmpty {
+                existing.secUserId = secUserID
+            }
+            if let avatar = candidate.avatarURLString?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !avatar.isEmpty {
+                existing.avatarURLString = avatar
+            }
             existing.uniqueID = candidate.uniqueID ?? existing.uniqueID
             existing.lastCheckedAt = Date()
             if let url = URL(string: candidate.profileURLString ?? "")

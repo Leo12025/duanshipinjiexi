@@ -14,6 +14,7 @@ struct FollowListView: View {
     @Query(sort: \PendingAccountCandidate.createdAt, order: .reverse)
     private var pendingCandidates: [PendingAccountCandidate]
 
+    @State private var path = NavigationPath()
     @State private var searchText = ""
     @State private var platformFilter: MediaSource?
     @State private var showingDuplicates = false
@@ -56,7 +57,7 @@ struct FollowListView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section("同步") {
                     ForEach([MediaSource.bilibili, .douyin, .kuaishou]) { platform in
@@ -110,16 +111,19 @@ struct FollowListView: View {
 
                 Section("创作者（\(filteredCreators.count)）") {
                     ForEach(filteredCreators) { creator in
-                        NavigationLink(value: creator) {
+                        Button {
+                            path.append(creator)
+                        } label: {
                             CreatorRow(creator: creator)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
             .navigationTitle("平台账号")
             .searchable(text: $searchText, prompt: "搜索名称、ID、账号备注、本地备注、分组、别名")
             .navigationDestination(for: Creator.self) { creator in
-                CreatorDetailView(creator: creator)
+                CreatorDetailView(creator: creator, path: $path)
             }
             .sheet(isPresented: $showingDuplicates) {
                 DuplicateListView(pairs: duplicatePairs)
@@ -189,23 +193,31 @@ private struct CreatorRow: View {
     let creator: Creator
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(creator.name)
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Text(creator.accounts.map(\.platformEnum.displayName).joined(separator: " / "))
+        HStack(spacing: 10) {
+            CreatorAvatarView(
+                name: creator.name,
+                avatarURLString: creator.preferredAvatarURLString
+            )
+            .frame(width: 40, height: 40)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(creator.name)
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(creator.accounts.map(\.platformEnum.displayName).joined(separator: " / "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let note = creator.note, !note.isEmpty {
+                    Text("本地备注：\(note)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("\(creator.accounts.count) 个平台账号 · \(creator.items.count) 条视频/图文")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
             }
-            if let note = creator.note, !note.isEmpty {
-                Text("本地备注：\(note)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text("\(creator.accounts.count) 个平台账号 · \(creator.items.count) 条视频/图文")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
         }
     }
 }
@@ -257,9 +269,10 @@ private struct ProfileImportView: View {
     }
 
     private func addProfile() async {
-        guard let url = URL(string: urlText.trimmingCharacters(in: .whitespacesAndNewlines)),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-            message = "请输入有效的主页链接"
+        guard let url = LinkExtractor.firstURL(in: urlText),
+              let parser = ProfileParserRegistry.parser(for: url),
+              ProfileURLBuilder.isAllowed(url, for: parser.source) else {
+            message = "请输入有效的创作者主页链接"
             return
         }
         isWorking = true

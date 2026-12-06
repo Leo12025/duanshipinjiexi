@@ -24,14 +24,15 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
 
     private override init() {}
 
-    private static let captureScript = #"""
+    static let captureScript = #"""
     (() => {
       if (window.__douyinCapturedJSON) return;
       window.__douyinCapturedJSON = [];
       const markers = [
         'aweme_detail', 'aweme_details', 'finder', 'objectNonceId',
         'video_url', 'download_url', 'play_addr', 'weixin.qq.com',
-        'imageList', 'image_list', 'noteDetailMap', 'sns-webpic'
+        'imageList', 'image_list', 'noteDetailMap', 'sns-webpic',
+        'avatar', 'avatar_url', 'sns-avatar', 'userInfo', 'user_info', 'userId', 'signature'
       ];
       const store = (text) => {
         if (!text || window.__douyinCapturedJSON.length >= 12) return;
@@ -95,7 +96,7 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
     }
 
     private func collect(webView: WKWebView, attempt: Int) {
-        let delays = [1.2, 1.0, 0.8]
+        let delays = [1.5, 1.5, 1.5, 1.5]
         DispatchQueue.main.asyncAfter(deadline: .now() + delays[min(attempt, delays.count - 1)]) { [weak self] in
             let script = """
             (() => ({
@@ -118,7 +119,7 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
                     self.accumulatedCaptured.append(contentsOf: (dict["captured"] as? [String]) ?? [])
                     self.accumulatedCaptured = Array(Set(self.accumulatedCaptured))
 
-                    let attemptCount = 3
+                    let attemptCount = delays.count
                     guard attempt + 1 >= attemptCount else {
                         self.collect(webView: webView, attempt: attempt + 1)
                         return

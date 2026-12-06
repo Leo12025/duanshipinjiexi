@@ -5,6 +5,20 @@ import SwiftData
 enum FollowProfileService {
     static func ingest(url: URL, in context: ModelContext) async throws -> FollowedAccount {
         let profile = try await ProfileService.parse(url: url)
+        return try await persist(profile, in: context)
+    }
+
+    static func ingest(
+        url: URL,
+        html: String,
+        capturedJSON: [String],
+        in context: ModelContext
+    ) async throws -> FollowedAccount {
+        let profile = try ProfileService.parse(url: url, html: html, capturedJSON: capturedJSON)
+        return try await persist(profile, in: context)
+    }
+
+    private static func persist(_ profile: ParsedProfile, in context: ModelContext) async throws -> FollowedAccount {
         let candidate = AccountCandidate(
             platform: profile.platform,
             platformUserId: profile.platformUserId,
@@ -18,6 +32,9 @@ enum FollowProfileService {
             source: "profile"
         )
         let account = CreatorRepository.upsertAccount(from: candidate, in: context, source: .profile)
+        if let bio = profile.bio, !bio.isEmpty {
+            account.bio = bio
+        }
 
         if let avatar = profile.avatarURLString,
            let avatarURL = URL(string: avatar),

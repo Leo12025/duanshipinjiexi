@@ -19,6 +19,7 @@ enum LibraryBackup {
                     note: creator.note,
                     aliases: creator.aliases,
                     avatarPHash: creator.avatarPHash,
+                    coverItemID: creator.coverItemID,
                     accountIDs: creator.accounts.map(\.id),
                     itemIDs: [],
                     createdAt: creator.createdAt,
@@ -33,6 +34,7 @@ enum LibraryBackup {
                     secUserId: account.secUserId,
                     displayName: account.displayName,
                     remark: account.remark,
+                    bio: account.bio,
                     groupName: account.groupName,
                     avatarURLString: account.avatarURLString,
                     avatarPHash: account.avatarPHash,
@@ -116,18 +118,21 @@ enum LibraryBackup {
                     existing.note = saved.note
                     existing.aliases = savedAliases
                     existing.avatarPHash = saved.avatarPHash
+                    existing.coverItemID = saved.coverItemID
                     existing.updatedAt = saved.updatedAt
                 } else {
                     if existing.name.isEmpty { existing.name = saved.name }
                     if existing.displayNote.isEmpty { existing.note = saved.note }
                     if existing.aliases.isEmpty { existing.aliases = savedAliases }
                     if existing.avatarPHash == nil { existing.avatarPHash = saved.avatarPHash }
+                    if existing.coverItemID == nil { existing.coverItemID = saved.coverItemID }
                 }
             } else {
                 creator = Creator(name: saved.name, note: saved.note)
                 creator.id = saved.id
                 creator.aliases = savedAliases
                 creator.avatarPHash = saved.avatarPHash
+                creator.coverItemID = saved.coverItemID
                 creator.createdAt = saved.createdAt
                 creator.updatedAt = saved.updatedAt
                 context.insert(creator)
@@ -168,6 +173,7 @@ enum LibraryBackup {
                     secUserId: saved.secUserId,
                     displayName: saved.displayName,
                     remark: saved.remark,
+                    bio: saved.bio,
                     groupName: saved.groupName,
                     avatarURLString: saved.avatarURLString,
                     profileURLString: savedProfileURL,
@@ -185,12 +191,14 @@ enum LibraryBackup {
             if savedIsNewer {
                 account.displayName = saved.displayName
                 account.remark = saved.remark
+                account.bio = saved.bio
                 account.groupName = saved.groupName
                 account.syncedAt = saved.syncedAt
                 account.lastCheckedAt = saved.lastCheckedAt
             } else {
                 if account.displayName.isEmpty { account.displayName = saved.displayName }
                 if nonEmpty(account.remark) == nil { account.remark = saved.remark }
+                if nonEmpty(account.bio) == nil { account.bio = saved.bio }
                 if nonEmpty(account.groupName) == nil { account.groupName = saved.groupName }
                 if account.lastCheckedAt == nil { account.lastCheckedAt = saved.lastCheckedAt }
             }
@@ -361,6 +369,7 @@ private struct LibraryBackupCreator: Codable {
     let note: String?
     let aliases: [String]?
     let avatarPHash: String?
+    let coverItemID: UUID?
     let accountIDs: [UUID]?
     let itemIDs: [UUID]?
     let createdAt: Date
@@ -374,6 +383,7 @@ private struct LibraryBackupAccount: Codable {
     let secUserId: String?
     let displayName: String
     let remark: String?
+    let bio: String?
     let groupName: String?
     let avatarURLString: String?
     let avatarPHash: String?

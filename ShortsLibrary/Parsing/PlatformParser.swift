@@ -10,8 +10,13 @@ protocol PlatformParser {
 extension PlatformParser {
     func canHandle(url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
-        return supportedHosts.contains { base in
+        let hostMatches = supportedHosts.contains { base in
             host == base || host.hasSuffix(".\(base)")
         }
+        guard hostMatches else { return false }
+
+        let path = url.path.lowercased()
+        let profileMarkers = ["/user/", "/profile/", "/user/profile/", "/space/"]
+        return !profileMarkers.contains { path.contains($0) }
     }
 }

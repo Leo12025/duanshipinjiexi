@@ -27,7 +27,7 @@ enum ProfileParserRegistry {
             idKeys: ["userId", "user_id"],
             nameKeys: ["nickname", "nickName", "displayName"],
             uniqueIDKeys: ["red_id", "redId", "redID"],
-            avatarKeys: ["image", "avatar", "avatarUrl", "images"]
+            avatarKeys: ["avatar", "avatarUrl", "avatar_url", "avatarURL", "headImage", "headUrl", "userAvatar", "image", "images"]
         ),
         ConfiguredProfileParser(
             source: .bilibili,
@@ -40,7 +40,7 @@ enum ProfileParserRegistry {
         ),
         ConfiguredProfileParser(
             source: .wechatChannels,
-            supportedHosts: ["weixin.qq.com", "finder.video.qq.com", "video.qq.com"],
+            supportedHosts: ["weixin.qq.com", "channels.weixin.qq.com", "finder.video.qq.com", "video.qq.com"],
             urlIDPatterns: [#"/finder-preview/([A-Za-z0-9_-]{5,})"#, #"/sph/([A-Za-z0-9_-]{5,})"#],
             idKeys: ["finderUserName", "username", "userName", "objectNonceId"],
             nameKeys: ["nickname", "nickName"],
