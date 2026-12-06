@@ -13,6 +13,7 @@ struct PostParseLinkView: View {
     @State private var isFetchingProfile = false
     @State private var mergeCandidate: AccountCandidate?
     @State private var showingMerge = false
+    @State private var showingBatchMerge = false
     @State private var aiResults: [AccountCandidate] = []
     @State private var localSuggestions: [LocalSuggestion] = []
     @State private var aiMessage: String?
@@ -51,12 +52,30 @@ struct PostParseLinkView: View {
             .navigationTitle("关联创作者")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("合并全部到创作者") { showingBatchMerge = true }
+                        Button("忽略全部", role: .destructive) { ignoreAll() }
+                    } label: {
+                        Label("批量", systemImage: "square.stack.3d.down.right")
+                    }
+                    .disabled(candidates.isEmpty && profileFetches.isEmpty)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
             .sheet(isPresented: $showingMerge) {
                 mergeSheet
+            }
+            .sheet(isPresented: $showingBatchMerge) {
+                AccountMergeView { creator in
+                    let all = (candidates + profileFetches).map(AccountCandidate.init)
+                    AccountLinkingService.batchMerge(candidates: all, into: creator, in: modelContext)
+                    showingBatchMerge = false
+                    reload()
+                    toast = "已合并 \(all.count) 个候选到「\(creator.name)」"
+                }
             }
             .alert("提示", isPresented: toastBinding) {
                 Button("好的", role: .cancel) {}
@@ -261,6 +280,15 @@ struct PostParseLinkView: View {
     private func skipProfileFetch(_ pending: PendingAccountCandidate) {
         AccountLinkingService.skip(candidate: AccountCandidate(pending), in: modelContext)
         reload()
+    }
+
+    private func ignoreAll() {
+        let all = (candidates + profileFetches).map(AccountCandidate.init)
+        for candidate in all {
+            AccountLinkingService.skip(candidate: candidate, in: modelContext)
+        }
+        reload()
+        toast = "已忽略 \(all.count) 个候选"
     }
 
     private func reload() {

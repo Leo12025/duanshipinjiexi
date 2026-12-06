@@ -358,6 +358,35 @@ enum AccountLinkingService {
         return creator
     }
 
+    static func batchMerge(
+        candidates: [AccountCandidate],
+        into creator: Creator,
+        in context: ModelContext
+    ) {
+        for candidate in candidates {
+            let linkedItem: LibraryItem?
+            if let itemID = candidate.itemID {
+                linkedItem = (try? context.fetch(FetchDescriptor<LibraryItem>(
+                    predicate: #Predicate { $0.id == itemID }
+                )))?.first
+            } else {
+                linkedItem = nil
+            }
+
+            if let linkedItem {
+                _ = merge(candidate: candidate, into: creator, item: linkedItem, in: context)
+            } else {
+                if !candidate.isNameOnly {
+                    let account = CreatorRepository.upsertAccount(from: candidate, in: context)
+                    account.creator = creator
+                }
+                resolvePending(candidate, in: context)
+            }
+        }
+        creator.updatedAt = Date()
+        try? context.save()
+    }
+
     static func recordNotLinked(
         candidate: AccountCandidate,
         creatorID: UUID? = nil,

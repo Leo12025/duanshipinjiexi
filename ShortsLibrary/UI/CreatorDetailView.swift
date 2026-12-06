@@ -14,6 +14,7 @@ struct CreatorDetailView: View {
     @State private var splitAccount: FollowedAccount?
     @State private var showingCreatorMerge = false
     @State private var isRefreshing = false
+    @State private var isSyncingWorks = false
     @State private var remarkSuggestion: RemarkSuggestion?
     @State private var verificationRequest: VerificationRequest?
     @State private var verificationAttempted = false
@@ -200,7 +201,23 @@ struct CreatorDetailView: View {
                 }
             }
         } header: {
-            Text("本地保存（\(items.count)）")
+            HStack {
+                Text("本地保存（\(items.count)）")
+                Spacer()
+                Button {
+                    Task { await syncWorks() }
+                } label: {
+                    if isSyncingWorks {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("同步作品", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .disabled(isSyncingWorks)
+            }
         }
     }
 
@@ -387,6 +404,21 @@ struct CreatorDetailView: View {
 
     private func startRefresh(_ account: FollowedAccount) {
         Task { await refresh(account) }
+    }
+
+    @MainActor
+    private func syncWorks() async {
+        guard let account = creator.accounts.first(where: { $0.platformEnum != .wechatChannels }) else {
+            toast = "请先添加可同步的平台账号"
+            return
+        }
+        isSyncingWorks = true
+        defer { isSyncingWorks = false }
+        do {
+            toast = try await AccountWorksService.sync(account: account, in: modelContext)
+        } catch {
+            toast = error.localizedDescription
+        }
     }
 
     private func canonicalURL(for account: FollowedAccount) -> URL? {

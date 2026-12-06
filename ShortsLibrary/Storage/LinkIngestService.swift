@@ -134,8 +134,10 @@ enum LinkIngestService {
             do {
                 parsed = try await parser.parse(url: url)
                 ParseCache.store(parsed, for: url, loggedIn: loggedIn)
+                ParserHealthStore.record(platform: parser.source, succeeded: true)
             } catch {
                 ParseCache.markFailure(for: url, loggedIn: loggedIn)
+                ParserHealthStore.record(platform: parser.source, succeeded: false, error: error)
                 throw error
             }
         }

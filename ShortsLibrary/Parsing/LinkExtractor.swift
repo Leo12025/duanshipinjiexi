@@ -21,6 +21,16 @@ enum LinkExtractor {
         return nil
     }
 
+    static func allURLs(in text: String) -> [URL] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return []
+        }
+        let range = NSRange(text.startIndex..., in: text)
+        return detector.matches(in: text, options: [], range: range)
+            .compactMap { $0.url }
+            .filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
+    }
+
     private static func firstDetectedURL(in text: String) -> URL? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
             return nil

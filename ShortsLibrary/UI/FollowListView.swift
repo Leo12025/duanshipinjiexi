@@ -323,8 +323,12 @@ private struct FollowAccountEditView: View {
 }
 
 private struct DuplicateListView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     let pairs: [DuplicatePair]
+
+    @State private var selectedIDs: Set<UUID> = []
+    @State private var showingMerge = false
 
     var body: some View {
         NavigationStack {
@@ -334,34 +338,77 @@ private struct DuplicateListView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(pairs) { pair in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(pair.first.displayName)
-                                Text("↔")
-                                    .foregroundStyle(.secondary)
-                                Text(pair.second.displayName)
-                                Spacer()
-                                Text("\(pair.score)%")
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
+                        HStack(alignment: .top, spacing: 10) {
+                            Button {
+                                if selectedIDs.contains(pair.id) {
+                                    selectedIDs.remove(pair.id)
+                                } else {
+                                    selectedIDs.insert(pair.id)
+                                }
+                            } label: {
+                                Image(systemName: selectedIDs.contains(pair.id) ? "checkmark.square.fill" : "square")
+                                    .foregroundStyle(selectedIDs.contains(pair.id) ? Color.accentColor : .secondary)
                             }
-                            Text("\(pair.first.platformEnum.displayName) · \(pair.first.platformUserId) / \(pair.second.platformEnum.displayName) · \(pair.second.platformUserId)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(pair.reason)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            .buttonStyle(.borderless)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(pair.first.displayName)
+                                    Text("↔")
+                                        .foregroundStyle(.secondary)
+                                    Text(pair.second.displayName)
+                                    Spacer()
+                                    Text("\(pair.score)%")
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                                Text("\(pair.first.platformEnum.displayName) · \(pair.first.platformUserId) / \(pair.second.platformEnum.displayName) · \(pair.second.platformUserId)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(pair.reason)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if selectedIDs.contains(pair.id) { selectedIDs.remove(pair.id) }
+                            else { selectedIDs.insert(pair.id) }
                         }
                     }
                 }
             }
             .navigationTitle("重复 / 相似")
+            .sheet(isPresented: $showingMerge) {
+                AccountMergeView(onSelect: mergeSelected)
+            }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("批量合并") { showingMerge = true }
+                        .disabled(selectedIDs.isEmpty)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
         }
+    }
+
+    private func mergeSelected(into target: Creator) {
+        let selected = pairs.filter { selectedIDs.contains($0.id) }
+        var sourceCreators: Set<Creator> = []
+        for pair in selected {
+            if let creator = pair.first.creator, creator.id != target.id { sourceCreators.insert(creator) }
+            if let creator = pair.second.creator, creator.id != target.id { sourceCreators.insert(creator) }
+            if pair.first.creator == nil { pair.first.creator = target }
+            if pair.second.creator == nil { pair.second.creator = target }
+        }
+        for source in sourceCreators {
+            _ = CreatorRepository.merge(source, into: target, in: modelContext)
+        }
+        try? modelContext.save()
+        selectedIDs.removeAll()
+        showingMerge = false
     }
 }
 
