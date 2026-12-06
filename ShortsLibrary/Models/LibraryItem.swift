@@ -41,6 +41,10 @@ final class LibraryItem {
     var aiError: String?
     var aiUpdatedAt: Date?
 
+    var visualPHash: String?
+    var contentFingerprint: String?
+    var duplicateGroupID: UUID?
+
     var authorAccountID: UUID?
     var authorMatchConfidence: Int?
     var authorMatchSource: String?
@@ -91,6 +95,9 @@ final class LibraryItem {
         self.aiStatus = "idle"
         self.aiError = nil
         self.aiUpdatedAt = nil
+        self.visualPHash = nil
+        self.contentFingerprint = nil
+        self.duplicateGroupID = nil
     }
 
     var sourceEnum: MediaSource {

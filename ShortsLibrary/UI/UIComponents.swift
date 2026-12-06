@@ -7,6 +7,7 @@ struct ItemCard: View {
     var showsDetails = true
     var fixedSize: CGFloat? = nil
     var coverAspectRatio: CGFloat = 1
+    var showsLinkIndicator = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -33,6 +34,16 @@ struct ItemCard: View {
                 TypeBadge(item: item)
                     .padding(8)
             }
+            .overlay(alignment: .topLeading) {
+                if item.duplicateGroupID != nil {
+                    Label("相似", systemImage: "square.on.square")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(7)
+                }
+            }
 
             if showsDetails {
                 Text(item.title)
@@ -47,6 +58,11 @@ struct ItemCard: View {
                         Text(ItemCard.durationText(duration))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
+                    }
+                    if showsLinkIndicator {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
             }

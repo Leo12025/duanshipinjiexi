@@ -42,6 +42,7 @@ struct LibraryListView: View {
     @State private var selectedIDs: Set<UUID> = []
     @State private var shareItems: [Any]?
     @State private var alertMessage: String?
+    @State private var showingBatchTag = false
 
     private var filteredItems: [LibraryItem] {
         let activeItems = allItems.filter { !$0.isTrashed }
@@ -72,6 +73,8 @@ struct LibraryListView: View {
             result = activeItems.filter { $0.kindEnum == .audio }
         case .favorites:
             result = activeItems.filter { $0.isFavorite }
+        case .duplicates:
+            result = activeItems.filter { $0.duplicateGroupID != nil }
         case .trash:
             result = allItems.filter { $0.isTrashed }
         }
@@ -121,6 +124,19 @@ struct LibraryListView: View {
 
     private var selectedItems: [LibraryItem] {
         filteredItems.filter { selectedIDs.contains($0.id) }
+    }
+
+    private var exportTargets: [LibraryItem] {
+        isSelecting && !selectedItems.isEmpty ? selectedItems : filteredItems
+    }
+
+    private func export(items: [LibraryItem], format: ExportFormat) {
+        do {
+            let url = try ExportService.export(items: items, format: format)
+            shareItems = [url]
+        } catch {
+            alertMessage = error.localizedDescription
+        }
     }
 
     private func columnCount(for width: CGFloat) -> Int {
@@ -224,6 +240,12 @@ struct LibraryListView: View {
                                 Text(option.displayName).tag(option)
                             }
                         }
+                        Divider()
+                        ForEach(ExportFormat.allCases) { format in
+                            Button("导出 \(format.displayName)") {
+                                export(items: exportTargets, format: format)
+                            }
+                        }
                     } label: {
                         Image(systemName: "arrow.down.circle.dotted")
                             .accessibilityLabel("排序")
@@ -255,6 +277,8 @@ struct LibraryListView: View {
                             selectedIDs.removeAll()
                         }
                         Spacer()
+                        Button("标签") { showingBatchTag = true }
+                        Spacer()
                         Button("删除", role: .destructive) {
                             for item in selectedItems {
                                 LibraryRepository.shared.trash(item: item, in: modelContext)
@@ -270,6 +294,9 @@ struct LibraryListView: View {
             }
             .sheet(isPresented: $isAdding) {
                 AddLinkView(initialURL: nil)
+            }
+            .sheet(isPresented: $showingBatchTag) {
+                BatchTagView(items: selectedItems)
             }
             .sheet(isPresented: Binding(
                 get: { shareItems != nil },
@@ -342,14 +369,13 @@ struct LibraryListView: View {
             }
             .buttonStyle(.plain)
         } else {
-            Button {
-                path.append(item)
-            } label: {
+            NavigationLink(value: item) {
                 ItemCard(
                     item: item,
                     showsDetails: true,
                     fixedSize: size,
-                    coverAspectRatio: coverAspectRatio(for: item)
+                    coverAspectRatio: coverAspectRatio(for: item),
+                    showsLinkIndicator: true
                 )
             }
             .buttonStyle(.plain)

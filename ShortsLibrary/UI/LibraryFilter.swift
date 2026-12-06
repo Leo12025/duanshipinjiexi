@@ -13,6 +13,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
     case dynamic
     case audio
     case favorites
+    case duplicates
     case trash
 
     var id: String { rawValue }
@@ -31,6 +32,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         case .dynamic: return "动态图片"
         case .audio: return "音频"
         case .favorites: return "收藏"
+        case .duplicates: return "相似内容"
         case .trash: return "最近删除"
         }
     }
@@ -49,6 +51,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         case .dynamic: return "livephoto"
         case .audio: return "waveform"
         case .favorites: return "star"
+        case .duplicates: return "square.on.square"
         case .trash: return "trash"
         }
     }
