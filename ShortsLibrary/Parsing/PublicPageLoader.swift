@@ -7,10 +7,15 @@ enum PublicPageLoader {
     private static let rateLimitKeywords = [
         "访问频繁", "操作频繁", "请求过于频繁", "too many requests", "rate limit"
     ]
-    private static let verificationMarkers = [
-        "_$jsvmprt", "security verification", "verify yourself", "captcha_challenge",
-        "滑动验证", "安全验证", "访问验证", "行为验证", "请完成验证", "完成验证",
-        "请输入验证码", "验证码", "captcha", "verifycode", "verify code", "challenge"
+    // 脚本里的 captcha / challenge 是常见 SDK 词，不能作为验证判定依据。
+    private static let strongVerificationMarkers = [
+        "_$jsvmprt", "captcha_challenge", "security verification", "verify yourself"
+    ]
+    private static let visibleVerificationMarkers = [
+        "滑动验证", "安全验证", "访问验证", "行为验证", "请完成验证", "请输入验证码"
+    ]
+    private static let weakVisibleVerificationMarkers = [
+        "完成验证", "验证码", "verify code", "verifycode"
     ]
 
     static func load(url: URL) async throws -> (String, URL) {
@@ -59,9 +64,29 @@ enum PublicPageLoader {
 
     static func ensureNotBlocked(html: String, url: URL) throws {
         try ensureNotRateLimited(html: html)
-        if verificationMarkers.contains(where: { html.lowercased().contains($0) }) {
+        if containsVerificationBlock(html: html) {
             throw AppError.verificationRequired(platformName(for: url))
         }
+    }
+
+    private static func containsVerificationBlock(html: String) -> Bool {
+        let lower = html.lowercased()
+        if strongVerificationMarkers.contains(where: { lower.contains($0) }) { return true }
+
+        let visible = visibleText(from: html).lowercased()
+        if visibleVerificationMarkers.contains(where: { visible.contains($0) }) { return true }
+        return weakVisibleVerificationMarkers.filter { visible.contains($0) }.count >= 2
+    }
+
+    private static func visibleText(from html: String) -> String {
+        var text = html
+        let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        text = text.replacingOccurrences(of: "<script[\\s\\S]*?</script>", with: " ", options: options)
+        text = text.replacingOccurrences(of: "<style[\\s\\S]*?</style>", with: " ", options: options)
+        text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: options)
+        text = text.replacingOccurrences(of: "&nbsp;", with: " ")
+        text = text.replacingOccurrences(of: "&#160;", with: " ")
+        return text
     }
 
     static func ensureNotRateLimited(html: String) throws {
@@ -109,8 +134,7 @@ enum PublicPageLoader {
     private static func isUsable(_ html: String) -> Bool {
         let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let lower = trimmed.lowercased()
-        return !verificationMarkers.contains { lower.contains($0) }
+        return !containsVerificationBlock(html: trimmed)
     }
 
     private static func platformName(for url: URL) -> String {

@@ -16,7 +16,7 @@ enum ProfileService {
         }
 
         let rendered = try await WebViewPageLoader.loadDetailed(from: url)
-        let pageText = rendered.html + "\n" + rendered.capturedJSON.joined(separator: "\n")
+        let pageText = rendered.html + "\n" + rendered.capturedJSON.map { "<script>\($0)</script>" }.joined(separator: "\n")
         try PublicPageLoader.ensureNotBlocked(html: pageText, url: rendered.url)
         do {
             return try parser.parse(

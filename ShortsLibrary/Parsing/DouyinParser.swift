@@ -93,7 +93,7 @@ struct DouyinParser: PlatformParser {
             if PublicPageLoader.requiresLogin(html: html) {
                 throw AppError.loginRequired(MediaSource.douyin.displayName)
             }
-            throw AppError.parsingFailed("抖音页面未返回可解析的媒体，请在 App 内打开并完成验证后重试")
+            throw AppError.parsingFailed("抖音页面未返回可解析的媒体，请稍后重试或手动录入")
         }
 
         let kind: MediaKind = isImagePage && !images.isEmpty
