@@ -348,50 +348,141 @@ struct ImageViewerView: View {
 
 struct VideoPlayerView: UIViewControllerRepresentable {
     let url: URL
+    var itemID: UUID? = nil
+    var rate: Double = 1.0
+
+    func makeCoordinator() -> Coordinator { Coordinator(itemID: itemID) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         PlayerAudioSession.prepare(mode: .moviePlayback)
         let controller = AVPlayerViewController()
+        controller.allowsPictureInPicturePlayback = true
+        controller.updatesNowPlayingInfoCenter = true
+        controller.showsPlaybackControls = true
+
         let player = AVPlayer(url: url)
         player.isMuted = false
         player.volume = 1
+        player.rate = Float(Self.safeRate(rate))
+        if let resume = PlaybackProgressStore.resumeTime(for: itemID) {
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
+        }
         controller.player = player
+        context.coordinator.player = player
+        context.coordinator.observer = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 1, preferredTimescale: 2),
+            queue: .main
+        ) { [weak player, weak coordinator = context.coordinator] time in
+            guard let player, let duration = player.currentItem?.duration.seconds, duration.isFinite else { return }
+            PlaybackProgressStore.save(itemID: coordinator?.itemID, seconds: time.seconds, duration: duration)
+        }
         player.play()
         return controller
     }
 
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        guard let player = uiViewController.player else { return }
+        let target = Float(Self.safeRate(rate))
+        if abs(player.rate - target) > 0.01 { player.rate = target }
+    }
 
     static func dismantleUIViewController(
         _ uiViewController: AVPlayerViewController,
-        coordinator: ()
+        coordinator: Coordinator
     ) {
+        if let player = uiViewController.player,
+           let duration = player.currentItem?.duration.seconds {
+            PlaybackProgressStore.save(
+                itemID: coordinator.itemID,
+                seconds: player.currentTime().seconds,
+                duration: duration
+            )
+        }
+        coordinator.invalidate()
         uiViewController.player?.pause()
         PlayerAudioSession.deactivate()
+    }
+
+    static func safeRate(_ value: Double) -> Double {
+        min(2.0, max(0.5, value))
+    }
+
+    final class Coordinator {
+        let itemID: UUID?
+        var player: AVPlayer?
+        var observer: Any?
+
+        init(itemID: UUID?) { self.itemID = itemID }
+
+        func invalidate() {
+            if let observer, let player { player.removeTimeObserver(observer) }
+            self.observer = nil
+            self.player = nil
+        }
+
+        deinit { invalidate() }
     }
 }
 
 struct AudioPlayerView: UIViewControllerRepresentable {
     let url: URL
+    var itemID: UUID? = nil
+    var rate: Double = 1.0
+
+    func makeCoordinator() -> Coordinator { Coordinator(itemID: itemID) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         PlayerAudioSession.prepare(mode: .default)
         let controller = AVPlayerViewController()
+        controller.updatesNowPlayingInfoCenter = true
         let player = AVPlayer(url: url)
         player.isMuted = false
         player.volume = 1
+        player.rate = Float(VideoPlayerView.safeRate(rate))
+        if let resume = PlaybackProgressStore.resumeTime(for: itemID) {
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
+        }
         controller.player = player
+        context.coordinator.player = player
+        context.coordinator.observer = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 1, preferredTimescale: 2),
+            queue: .main
+        ) { [weak player, weak coordinator = context.coordinator] time in
+            guard let player, let duration = player.currentItem?.duration.seconds, duration.isFinite else { return }
+            PlaybackProgressStore.save(itemID: coordinator?.itemID, seconds: time.seconds, duration: duration)
+        }
         player.play()
         return controller
     }
 
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        guard let player = uiViewController.player else { return }
+        let target = Float(VideoPlayerView.safeRate(rate))
+        if abs(player.rate - target) > 0.01 { player.rate = target }
+    }
 
     static func dismantleUIViewController(
         _ uiViewController: AVPlayerViewController,
-        coordinator: ()
+        coordinator: Coordinator
     ) {
+        coordinator.invalidate()
         uiViewController.player?.pause()
         PlayerAudioSession.deactivate()
+    }
+
+    final class Coordinator {
+        let itemID: UUID?
+        var player: AVPlayer?
+        var observer: Any?
+
+        init(itemID: UUID?) { self.itemID = itemID }
+
+        func invalidate() {
+            if let observer, let player { player.removeTimeObserver(observer) }
+            self.observer = nil
+            self.player = nil
+        }
+
+        deinit { invalidate() }
     }
 }

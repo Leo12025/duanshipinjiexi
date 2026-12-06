@@ -11,6 +11,7 @@ struct ItemDetailView: View {
 
     @State private var showingActivity = false
     @State private var showingTextLinkShare = false
+    @State private var exportedURL: URL?
     @State private var showingDelete = false
     @State private var toast: String?
     @State private var isSaving = false
@@ -18,14 +19,17 @@ struct ItemDetailView: View {
     @State private var fullScreenIndex = 0
     @State private var showingFullScreenVideo = false
     @State private var isSummarizing = false
+    @State private var isTranscribing = false
     @State private var showingCreatorPicker = false
 
     @AppStorage(AISettingsKey.allowUpload) private var aiUploadAllowed = false
+    @AppStorage("shorts.playbackRate") private var playbackRate = 1.0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 mediaSection
+                playbackControls
 
                 VStack(alignment: .leading, spacing: 8) {
                     headerSection
@@ -39,6 +43,7 @@ struct ItemDetailView: View {
                     }
 
                     aiSummarySection
+                    transcriptSection
 
                     if let resolution = item.resolution {
                         Text("画质：\(resolution)")
@@ -82,12 +87,28 @@ struct ItemDetailView: View {
                     Image(systemName: item.isFavorite ? "star.fill" : "star")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(ExportFormat.allCases) { format in
+                        Button("导出 \(format.displayName)") { exportItem(format: format) }
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.up.on.square")
+                        .accessibilityLabel("导出详情")
+                }
+            }
         }
         .sheet(isPresented: $showingActivity) {
             ActivityView(items: shareItems)
         }
         .sheet(isPresented: $showingTextLinkShare) {
             ActivityView(items: SharePayload.textAndLinkItems(for: item))
+        }
+        .sheet(isPresented: Binding(
+            get: { exportedURL != nil },
+            set: { if !$0 { exportedURL = nil } }
+        )) {
+            if let exportedURL { ActivityView(items: [exportedURL]) }
         }
         .navigationDestination(for: Creator.self) { creator in
             CreatorDetailView(creator: creator, path: $path)
@@ -125,7 +146,7 @@ struct ItemDetailView: View {
             NavigationStack {
                 Group {
                     if let video = item.videoFile, video.existsOnDisk {
-                        VideoPlayerView(url: video.fileURL)
+                        VideoPlayerView(url: video.fileURL, itemID: item.id, rate: playbackRate)
                     }
                 }
                 .ignoresSafeArea()
@@ -164,13 +185,15 @@ struct ItemDetailView: View {
     private var creatorSection: some View {
         if let creator = item.creator {
             HStack(spacing: 12) {
-                Button {
-                    path.append(creator)
-                } label: {
+                NavigationLink(value: creator) {
                     Label("创作者：\(creator.name)", systemImage: "person")
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
                 Button("更正关联") { showingCreatorPicker = true }
+                    .buttonStyle(.bordered)
                 Button("取消关联") { unlinkCreator(creator) }
+                    .buttonStyle(.bordered)
             }
             .font(.caption)
         } else {
@@ -180,6 +203,7 @@ struct ItemDetailView: View {
                 Label("关联到创作者", systemImage: "person.badge.plus")
             }
             .font(.caption)
+            .buttonStyle(.bordered)
         }
     }
 
@@ -379,12 +403,73 @@ struct ItemDetailView: View {
     }
 
     @ViewBuilder
+    private var transcriptSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("音频转写", systemImage: "waveform")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button {
+                    Task { await transcribe() }
+                } label: {
+                    if isTranscribing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label(item.aiTranscript == nil ? "转写" : "重新转写", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .disabled(isTranscribing || !aiUploadAllowed)
+            }
+
+            if let transcript = item.aiTranscript, !transcript.isEmpty {
+                Text(transcript)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+            } else if !isTranscribing {
+                Text("开启语音转写后，可生成带时间戳的逐字稿，并用于改进 AI 总结。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var playbackControls: some View {
+        if item.videoFile?.existsOnDisk == true || item.audioFile?.existsOnDisk == true {
+            HStack(spacing: 10) {
+                Text("播放速度")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("播放速度", selection: $playbackRate) {
+                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { value in
+                        Text(String(format: "%.2g×", value)).tag(value)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Spacer()
+                Button("从头播放") {
+                    PlaybackProgressStore.clear(itemID: item.id)
+                }
+                .font(.caption)
+                .buttonStyle(.borderless)
+            }
+        }
+    }
+
+    @ViewBuilder
     private var mediaSection: some View {
         if item.kindEnum == .video, let video = item.videoFile, video.existsOnDisk {
             Button {
                 showingFullScreenVideo = true
             } label: {
-                VideoPlayerView(url: video.fileURL)
+                VideoPlayerView(url: video.fileURL, itemID: item.id, rate: playbackRate)
                     .frame(height: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(alignment: .bottomTrailing) {
@@ -398,7 +483,7 @@ struct ItemDetailView: View {
             }
             .buttonStyle(.plain)
         } else if item.kindEnum == .audio, let audio = item.audioFile, audio.existsOnDisk {
-            AudioPlayerView(url: audio.fileURL)
+            AudioPlayerView(url: audio.fileURL, itemID: item.id, rate: playbackRate)
                 .frame(height: 120)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
         } else if [.image, .imageText, .dynamic].contains(item.kindEnum),
@@ -496,6 +581,7 @@ struct ItemDetailView: View {
         dismiss()
     }
 
+    @MainActor
     private func reparse(pageURL: URL) async {
         do {
             let loggedIn = await LoginSessionManager.shared.isLoggedIn(for: pageURL)
@@ -504,7 +590,14 @@ struct ItemDetailView: View {
             LinkIngestService.redownload(item: item, in: modelContext)
             toast = "已重新解析，正在重新下载"
         } catch {
-            toast = error.localizedDescription
+            if AppError.isVerificationRelated(error) {
+                VerificationCoordinator.shared.present(url: pageURL, doneTitle: "完成并重试") { _ in
+                    Task { await self.reparse(pageURL: pageURL) }
+                }
+                toast = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
+            } else {
+                toast = error.localizedDescription
+            }
         }
     }
 
@@ -524,6 +617,29 @@ struct ItemDetailView: View {
         do {
             try await AISummaryService.shared.summarize(item: item, modelContext: modelContext, force: true)
             toast = "AI 总结已更新"
+        } catch {
+            toast = error.localizedDescription
+        }
+    }
+
+    private func transcribe() async {
+        guard aiUploadAllowed else {
+            toast = "请先允许上传画面与文案"
+            return
+        }
+        isTranscribing = true
+        defer { isTranscribing = false }
+        do {
+            try await TranscriptionService.transcribe(item: item, in: modelContext)
+            toast = "音频转写已更新"
+        } catch {
+            toast = error.localizedDescription
+        }
+    }
+
+    private func exportItem(format: ExportFormat) {
+        do {
+            exportedURL = try ExportService.export(items: [item], format: format)
         } catch {
             toast = error.localizedDescription
         }
