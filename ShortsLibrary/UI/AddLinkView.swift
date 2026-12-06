@@ -96,6 +96,7 @@ struct AddLinkView: View {
         }
     }
 
+    @MainActor
     private func submit() async {
         isWorking = true
         stageMessage = "正在解析链接…"
@@ -126,7 +127,14 @@ struct AddLinkView: View {
             }
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            if AppError.isVerificationRelated(error), let url = LinkExtractor.firstURL(in: text) {
+                VerificationCoordinator.shared.present(url: url, doneTitle: "完成并重试") { _ in
+                    Task { await self.submit() }
+                }
+                errorMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

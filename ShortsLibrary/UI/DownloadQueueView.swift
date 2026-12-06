@@ -15,6 +15,7 @@ struct DownloadQueueView: View {
                         }
                     }
                     Toggle("下载完成通知", isOn: boolBinding("shorts.notifyOnComplete"))
+                    Toggle("启动时恢复未完成任务", isOn: boolBinding("shorts.resumeDownloadsOnLaunch"))
                     if queue.waitingForNetwork {
                         Text("等待网络满足当前设置后继续下载")
                             .font(.caption)
@@ -43,6 +44,9 @@ struct DownloadQueueView: View {
                                             Button("暂停") { queue.pause(id: task.id) }
                                         }
                                     }
+                                    if task.status == .failed {
+                                        Button("重试") { queue.retry(id: task.id) }
+                                    }
                                     if task.status != .done {
                                         Button("取消") { queue.cancel(id: task.id) }
                                     }
@@ -67,6 +71,9 @@ struct DownloadQueueView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("清除已完成") { queue.clearCompleted() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("重试失败") { queue.retryAllFailed() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }

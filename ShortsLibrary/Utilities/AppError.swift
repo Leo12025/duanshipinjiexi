@@ -17,6 +17,21 @@ enum AppError: LocalizedError {
     case aiInvalidResponse
     case aiHTTP(Int, String)
 
+    var isVerificationRelated: Bool {
+        switch self {
+        case .verificationRequired:
+            return true
+        case .parsingFailed(let detail):
+            return detail.contains("验证")
+        default:
+            return false
+        }
+    }
+
+    static func isVerificationRelated(_ error: Error) -> Bool {
+        (error as? AppError)?.isVerificationRelated ?? false
+    }
+
     var errorDescription: String? {
         switch self {
         case .invalidLink:

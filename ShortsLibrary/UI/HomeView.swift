@@ -507,6 +507,7 @@ struct HomeView: View {
         showingPostParse = true
     }
 
+    @MainActor
     private func ingest(text override: String? = nil) async {
         let textToParse = override ?? trimmedInput
         guard !textToParse.isEmpty else { return }
@@ -571,14 +572,21 @@ struct HomeView: View {
                 inputText = ""
             }
         } catch {
-            if case AppError.verificationRequired = error,
+            if AppError.isVerificationRelated(error),
                !verificationAttempted,
                let url = LinkExtractor.firstURL(in: textToParse) {
                 verificationAttempted = true
-                verificationURL = url
-                verificationInput = textToParse
-                showingVerification = true
-                parseMessage = "页面需要验证，请在应用内完成后自动重试"
+                if parseMode == .profile || detectedKind?.isProfile == true {
+                    verificationURL = url
+                    verificationInput = textToParse
+                    showingVerification = true
+                    parseMessage = "页面需要验证，请在应用内完成后自动重试"
+                } else {
+                    VerificationCoordinator.shared.present(url: url, doneTitle: "完成并重试") { _ in
+                        Task { await self.ingest(text: textToParse) }
+                    }
+                    parseMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
+                }
                 parseFailed = false
                 return
             }

@@ -8,8 +8,10 @@ struct RootView: View {
 
     @AppStorage("shorts.lastClipboardChangeCount") private var lastClipboardChangeCount = 0
     @AppStorage("shorts.lastPromptedLink") private var lastPromptedLink = ""
+    @AppStorage("shorts.resumeDownloadsOnLaunch") private var resumeDownloadsOnLaunch = false
 
     @ObservedObject private var login = LoginSessionManager.shared
+    @ObservedObject private var verification = VerificationCoordinator.shared
 
     @State private var selectedTab = 0
     @State private var homeInput: URL?
@@ -21,6 +23,7 @@ struct RootView: View {
     @State private var detectedLink: URL?
     @State private var detectedPlatform = ""
     @State private var detectedLinkIsProfile = false
+    @State private var shortcutItem: LibraryItem?
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -89,6 +92,24 @@ struct RootView: View {
         .sheet(item: $loginPlatform) { platform in
             PlatformLoginView(platform: platform)
         }
+        .sheet(item: $verification.request) { request in
+            VerificationWebView(
+                url: request.url,
+                onCancel: { verification.dismiss() },
+                onDone: { result in
+                    let completion = request.onComplete
+                    verification.dismiss()
+                    completion(result)
+                },
+                title: request.title,
+                doneTitle: request.doneTitle
+            )
+        }
+        .sheet(item: $shortcutItem) { item in
+            NavigationStack {
+                ItemDetailView(item: item, path: .constant(NavigationPath()))
+            }
+        }
         .alert("提示", isPresented: Binding(
             get: { alertMessage != nil },
             set: { if !$0 { alertMessage = nil } }
@@ -124,6 +145,14 @@ struct RootView: View {
             LibraryRepository.shared.purgeExpiredTrash(in: modelContext)
             AccountLinkingService.purgeExpiredFeedback(in: modelContext)
             CreatorMigrationService.runIfNeeded(in: modelContext)
+            let retryCandidates = (try? modelContext.fetch(FetchDescriptor<LibraryItem>())) ?? []
+            if resumeDownloadsOnLaunch {
+                for item in retryCandidates where item.needsRetry {
+                    MediaRetryService.enqueueRetry(item: item, in: modelContext)
+                }
+            }
+            WidgetSnapshotStore.update(items: retryCandidates)
+            ContentFingerprintService.refreshAll(in: modelContext)
             await NotificationService.shared.requestAuthorization()
             await login.refresh()
             checkClipboard()
@@ -144,6 +173,10 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if url.host() == "intent" {
+                handleIntent(url)
+                return
+            }
             if let target = Self.extractURL(from: url),
                let kind = LinkIngestService.detectKind(url: target) {
                 selectedTab = 0
@@ -160,6 +193,33 @@ struct RootView: View {
         }
     }
 
+    @MainActor
+    private func handleIntent(_ url: URL) {
+        switch url.path {
+        case "/random":
+            let items = (try? modelContext.fetch(FetchDescriptor<LibraryItem>(
+                predicate: #Predicate { $0.isTrashed == false }
+            ))) ?? []
+            shortcutItem = items.randomElement()
+        case "/recent":
+            var descriptor = FetchDescriptor<LibraryItem>(
+                predicate: #Predicate { $0.isTrashed == false },
+                sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+            )
+            descriptor.fetchLimit = 1
+            shortcutItem = try? modelContext.fetch(descriptor).first
+        case "/parse-clipboard":
+            lastPromptedLink = ""
+            selectedTab = 0
+            checkClipboard()
+        case "/library":
+            selectedTab = 1
+        default:
+            alertMessage = "未知快捷指令"
+        }
+    }
+
+    @MainActor
     private func ingestDirectly(url: URL) async {
         ingestStage = "正在解析链接…"
         do {
@@ -172,10 +232,18 @@ struct RootView: View {
             toastMessage = outcome.message
         } catch {
             ingestStage = nil
-            toastMessage = error.localizedDescription
+            if AppError.isVerificationRelated(error) {
+                verification.present(url: url, doneTitle: "完成并重试") { _ in
+                    Task { await self.ingestDirectly(url: url) }
+                }
+                toastMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
+            } else {
+                toastMessage = error.localizedDescription
+            }
         }
     }
 
+    @MainActor
     private func ingestProfileDirectly(url: URL) async {
         ingestStage = "正在解析创作者主页…"
         do {
@@ -184,7 +252,14 @@ struct RootView: View {
             toastMessage = "已保存创作者主页：\(account.displayName)"
         } catch {
             ingestStage = nil
-            toastMessage = error.localizedDescription
+            if AppError.isVerificationRelated(error) {
+                verification.present(url: url, doneTitle: "完成并重试") { _ in
+                    Task { await self.ingestProfileDirectly(url: url) }
+                }
+                toastMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
+            } else {
+                toastMessage = error.localizedDescription
+            }
         }
     }
 

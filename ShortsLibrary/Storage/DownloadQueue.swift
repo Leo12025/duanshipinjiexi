@@ -53,7 +53,8 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
         UserDefaults.standard.register(defaults: [
             "shorts.wifiOnly": false,
             "shorts.maxConcurrent": 1,
-            "shorts.notifyOnComplete": true
+            "shorts.notifyOnComplete": true,
+            "shorts.resumeDownloadsOnLaunch": false
         ])
         restoreTasks()
 
@@ -115,27 +116,11 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
     }
 
     private func restoreTasks() {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: Self.snapshotURL.path),
-              let data = try? Data(contentsOf: Self.snapshotURL),
-              let snapshots = try? JSONDecoder().decode([DownloadQueueSnapshot].self, from: data) else { return }
-        try? fm.removeItem(at: Self.snapshotURL)
-
-        tasks = snapshots.map { snapshot in
-            var task = DownloadQueueTask(
-                url: snapshot.url,
-                destination: snapshot.destination,
-                label: snapshot.label
-            )
-            task.id = snapshot.id
-            task.downloadID = snapshot.downloadID
-            task.progress = snapshot.progress
-            task.generation = snapshot.generation
-            // 闭包无法持久化，恢复的旧任务按中断处理，由用户重新下载。
-            task.status = .failed
-            task.error = "下载中断，请重新下载"
-            return task
-        }
+        // 任务闭包无法持久化；启动时由 RootView 根据 LibraryItem.needsRetry
+        // 重新调用 MediaRetryService.enqueueRetry 生成带回调的任务。
+        // .part 文件仍按 URL + 目标路径命中，因此会直接续传。
+        try? FileManager.default.removeItem(at: Self.snapshotURL)
+        tasks = []
     }
 
     private func persist() {
@@ -201,6 +186,23 @@ final class DownloadQueue: ObservableObject, @unchecked Sendable {
         tasks[index].error = nil
         persist()
         settingsChanged()
+    }
+
+    func retry(id: UUID) {
+        guard let index = tasks.firstIndex(where: { $0.id == id }),
+              tasks[index].status == .failed else { return }
+        tasks[index].generation += 1
+        tasks[index].status = .pending
+        tasks[index].error = nil
+        tasks[index].progress = 0
+        persist()
+        settingsChanged()
+    }
+
+    func retryAllFailed() {
+        let failedIDs = tasks.filter { $0.status == .failed }.map(\.id)
+        guard !failedIDs.isEmpty else { return }
+        for id in failedIDs { retry(id: id) }
     }
 
     private var canStart: Bool {

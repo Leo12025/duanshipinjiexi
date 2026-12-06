@@ -80,6 +80,39 @@ private struct PlatformLoginWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {}
 }
 
+struct VerificationRequest: Identifiable {
+    let id = UUID()
+    let url: URL
+    let title: String
+    let doneTitle: String
+    let onComplete: (WebViewRenderResult) -> Void
+}
+
+@MainActor
+final class VerificationCoordinator: ObservableObject {
+    static let shared = VerificationCoordinator()
+
+    @Published var request: VerificationRequest?
+
+    func present(
+        url: URL,
+        title: String = "完成验证",
+        doneTitle: String = "完成并重试",
+        onComplete: @escaping (WebViewRenderResult) -> Void
+    ) {
+        request = VerificationRequest(
+            url: url,
+            title: title,
+            doneTitle: doneTitle,
+            onComplete: onComplete
+        )
+    }
+
+    func dismiss() {
+        request = nil
+    }
+}
+
 struct VerificationWebView: View {
     let url: URL
     let onCancel: () -> Void
