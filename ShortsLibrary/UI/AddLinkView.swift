@@ -101,6 +101,9 @@ struct AddLinkView: View {
         isWorking = true
         stageMessage = "正在解析链接…"
         errorMessage = nil
+        if let url = LinkExtractor.firstURL(in: text) {
+            await LinkIngestService.clearFailureCache(for: url)
+        }
         defer {
             isWorking = false
             stageMessage = nil
@@ -129,7 +132,10 @@ struct AddLinkView: View {
         } catch {
             if AppError.isVerificationRelated(error), let url = LinkExtractor.firstURL(in: text) {
                 VerificationCoordinator.shared.present(url: url, doneTitle: "完成并重试") { _ in
-                    Task { await self.submit() }
+                    Task {
+                        await LinkIngestService.clearFailureCache(for: url)
+                        await self.submit()
+                    }
                 }
                 errorMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
             } else {

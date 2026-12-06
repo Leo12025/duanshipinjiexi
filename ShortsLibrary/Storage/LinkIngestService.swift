@@ -68,6 +68,11 @@ enum LinkIngestService {
         return detectKind(url: url)
     }
 
+    static func clearFailureCache(for url: URL) async {
+        let loggedIn = await LoginSessionManager.shared.isLoggedIn(for: url)
+        ParseCache.clear(for: url, loggedIn: loggedIn)
+    }
+
     static func detectKind(url: URL) -> DetectedLinkKind? {
         if let parser = ProfileParserRegistry.parser(for: url) {
             return .profile(source: parser.source)

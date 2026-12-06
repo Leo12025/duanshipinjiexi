@@ -221,6 +221,7 @@ struct RootView: View {
 
     @MainActor
     private func ingestDirectly(url: URL) async {
+        await LinkIngestService.clearFailureCache(for: url)
         ingestStage = "正在解析链接…"
         do {
             let outcome = try await LinkIngestService.ingest(
@@ -234,7 +235,10 @@ struct RootView: View {
             ingestStage = nil
             if AppError.isVerificationRelated(error) {
                 verification.present(url: url, doneTitle: "完成并重试") { _ in
-                    Task { await self.ingestDirectly(url: url) }
+                    Task {
+                        await LinkIngestService.clearFailureCache(for: url)
+                        await self.ingestDirectly(url: url)
+                    }
                 }
                 toastMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
             } else {

@@ -512,6 +512,9 @@ struct HomeView: View {
         let textToParse = override ?? trimmedInput
         guard !textToParse.isEmpty else { return }
         verificationAttempted = false
+        if let url = LinkExtractor.firstURL(in: textToParse) {
+            await LinkIngestService.clearFailureCache(for: url)
+        }
 
         if let url = LinkExtractor.firstURL(in: textToParse),
            Self.needsInAppVerification(url),
@@ -583,7 +586,10 @@ struct HomeView: View {
                     parseMessage = "页面需要验证，请在应用内完成后自动重试"
                 } else {
                     VerificationCoordinator.shared.present(url: url, doneTitle: "完成并重试") { _ in
-                        Task { await self.ingest(text: textToParse) }
+                        Task {
+                            await LinkIngestService.clearFailureCache(for: url)
+                            await self.ingest(text: textToParse)
+                        }
                     }
                     parseMessage = "已打开内置浏览器，请在页面中完成验证后点击「完成并重试」"
                 }
