@@ -26,18 +26,20 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
 
     static let captureScript = #"""
     (() => {
-      if (window.__douyinCapturedJSON) return;
-      window.__douyinCapturedJSON = [];
+      if (window.__shortsCapturedJSON) return;
+      window.__shortsCapturedJSON = [];
       const markers = [
-        'aweme_detail', 'aweme_details', 'finder', 'objectNonceId',
-        'video_url', 'download_url', 'play_addr', 'weixin.qq.com',
-        'imageList', 'image_list', 'noteDetailMap', 'sns-webpic',
-        'avatar', 'avatar_url', 'sns-avatar', 'userInfo', 'user_info', 'userId', 'signature'
+        'aweme_detail', 'aweme_details', 'sec_uid', 'unique_id', 'play_addr', 'download_addr',
+        'photoId', 'photo_id', 'userIdStr', 'headUrl', 'userName', '__APOLLO_STATE__', 'playUrl', 'videoUrl',
+        'noteDetailMap', 'sns-webpic', 'red_id', 'imageList', 'image_list',
+        'finderUserName', 'objectNonceId', 'weixin.qq.com', 'bvid', 'playinfo',
+        'video_url', 'download_url', 'avatar', 'avatar_url', 'avatarUrl', 'sns-avatar',
+        'userInfo', 'user_info', 'userId', 'nickname', 'signature'
       ];
       const store = (text) => {
-        if (!text || window.__douyinCapturedJSON.length >= 12) return;
+        if (!text || window.__shortsCapturedJSON.length >= 12) return;
         if (!markers.some((marker) => text.includes(marker))) return;
-        window.__douyinCapturedJSON.push(text);
+        window.__shortsCapturedJSON.push(text);
       };
       const originalFetch = window.fetch.bind(window);
       window.fetch = function(...args) {
@@ -71,6 +73,7 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
         let host = url.host()?.lowercased() ?? ""
         if host.contains("douyin") || host.contains("iesdouyin")
+            || host.contains("kuaishou") || host.contains("chenzhongtech") || host.contains("gifshow")
             || host.contains("xiaohongshu") || host.contains("xhslink") {
             webView.customUserAgent = NetworkClient.mobileUserAgent
         }
@@ -102,7 +105,7 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
             (() => ({
               html: document.documentElement.outerHTML,
               url: location.href,
-              captured: window.__douyinCapturedJSON || []
+              captured: window.__shortsCapturedJSON || []
             }))()
             """
             webView.evaluateJavaScript(script) { [weak self] result, error in

@@ -19,7 +19,14 @@ struct KuaishouParser: PlatformParser {
     }
 
     func parse(url: URL) async throws -> ParsedMedia {
-        let (html, finalURL) = try await PublicPageLoader.load(url: url)
+        let loaded: (String, URL)
+        if let captured = try? await PublicPageLoader.loadKuaishouWithCapture(url: url),
+           captured.0.localizedCaseInsensitiveContains("photoId") || captured.0.contains("__APOLLO_STATE__") {
+            loaded = captured
+        } else {
+            loaded = try await PublicPageLoader.load(url: url)
+        }
+        let (html, finalURL) = loaded
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
         let authorIdentity = AuthorExtractor.extract(platform: .kuaishou, html: html, url: finalURL)
 

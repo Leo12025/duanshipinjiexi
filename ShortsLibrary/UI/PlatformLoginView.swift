@@ -148,7 +148,7 @@ struct VerificationWebView: View {
         (() => ({
           html: document.documentElement.outerHTML,
           url: location.href,
-          captured: window.__douyinCapturedJSON || []
+          captured: window.__shortsCapturedJSON || []
         }))()
         """
         webView.evaluateJavaScript(script) { result, _ in
