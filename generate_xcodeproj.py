@@ -24,6 +24,7 @@ test_swift_files = sorted(
 ) if TEST_ROOT.exists() else []
 asset_path = "ShortsLibrary/Assets.xcassets"
 localization_path = "ShortsLibrary/zh-Hans.lproj"
+english_localization_path = "ShortsLibrary/en.lproj"
 privacy_path = "ShortsLibrary/PrivacyInfo.xcprivacy"
 info_path = "ShortsLibrary/Info.plist"
 product_path = "ShortsLibrary.app"
@@ -38,6 +39,14 @@ share_info_path = "ShortsLibraryShare/Info.plist"
 share_entitlements_path = "ShortsLibraryShare/ShortsLibraryShare.entitlements"
 app_entitlements_path = "ShortsLibrary/ShortsLibrary.entitlements"
 share_product_path = "ShortsLibraryShare.appex"
+WIDGET_DIR_NAME = "ShortsLibraryWidget"
+widget_root = ROOT / WIDGET_DIR_NAME
+widget_sources = sorted(
+    str(path.relative_to(ROOT)) for path in widget_root.glob("*.swift")
+)
+widget_info_path = "ShortsLibraryWidget/Info.plist"
+widget_product_path = "ShortsLibraryWidget.appex"
+widget_entitlements_path = "ShortsLibraryWidget/ShortsLibraryWidget.entitlements"
 
 objects: dict[str, dict] = {}
 
@@ -152,6 +161,19 @@ share_container_proxy_id = ident("proxy:app.to.share")
 share_dependency_id = ident("dependency:app.to.share")
 shared_store_ref_id = ident("file:share.shared.store")
 shared_store_build_id = ident("build:share.shared.store")
+widget_group = ident("object:group.widget")
+widget_target_id = ident("object:target.widget")
+widget_product_ref = ident("file:" + widget_product_path)
+widget_info_ref = ident("file:" + widget_info_path)
+widget_sources_phase = ident("phase:widget.sources")
+widget_frameworks_phase = ident("phase:widget.frameworks")
+widget_resources_phase = ident("phase:widget.resources")
+widget_cfg_list = ident("configlist:widget")
+widget_debug = ident("config:widget.debug")
+widget_release = ident("config:widget.release")
+widget_product_build = ident("build:" + widget_product_path)
+widget_container_proxy_id = ident("proxy:app.to.widget")
+widget_dependency_id = ident("dependency:app.to.widget")
 
 SOURCE_DIR_NAME = SOURCE_ROOT.name
 TEST_DIR_NAME = TEST_ROOT.name
@@ -182,7 +204,7 @@ def nested_group(parent_id: str, parts: tuple[str, ...]) -> str:
 add(
     main_group,
     isa="PBXGroup",
-    children=[sources_group, share_group, test_group, products_group],
+    children=[sources_group, share_group, widget_group, test_group, products_group],
     sourceTree="<group>",
 )
 add(
@@ -210,9 +232,17 @@ add(
     sourceTree="<group>",
 )
 add(
+    widget_group,
+    isa="PBXGroup",
+    children=[],
+    name=WIDGET_DIR_NAME,
+    path=WIDGET_DIR_NAME,
+    sourceTree="<group>",
+)
+add(
     products_group,
     isa="PBXGroup",
-    children=[product_ref, share_product_ref, test_product_ref],
+    children=[product_ref, share_product_ref, widget_product_ref, test_product_ref],
     name="Products",
     sourceTree="<group>",
 )
@@ -296,6 +326,30 @@ add(
 )
 objects[share_group]["children"].append(share_info_ref)
 
+widget_source_ids = []
+for rel in widget_sources:
+    ref = ident("file:" + rel)
+    build = ident("build:" + rel)
+    add(
+        ref,
+        isa="PBXFileReference",
+        lastKnownFileType="sourcecode.swift",
+        path=Path(rel).name,
+        sourceTree="<group>",
+    )
+    add(build, isa="PBXBuildFile", fileRef=ref)
+    widget_source_ids.append(build)
+    objects[widget_group]["children"].append(ref)
+
+add(
+    widget_info_ref,
+    isa="PBXFileReference",
+    lastKnownFileType="text.plist.xml",
+    path=Path(widget_info_path).name,
+    sourceTree="<group>",
+)
+objects[widget_group]["children"].append(widget_info_ref)
+
 asset_ref = ident("file:" + asset_path)
 asset_build = ident("build:" + asset_path)
 add(
@@ -321,6 +375,19 @@ add(
 add(localization_build, isa="PBXBuildFile", fileRef=localization_ref)
 resource_ids.append(localization_build)
 objects[sources_group]["children"].append(localization_ref)
+
+english_localization_ref = ident("file:" + english_localization_path)
+english_localization_build = ident("build:" + english_localization_path)
+add(
+    english_localization_ref,
+    isa="PBXFileReference",
+    lastKnownFileType="folder",
+    path=Path(english_localization_path).name,
+    sourceTree="<group>",
+)
+add(english_localization_build, isa="PBXBuildFile", fileRef=english_localization_ref)
+resource_ids.append(english_localization_build)
+objects[sources_group]["children"].append(english_localization_ref)
 
 privacy_ref = ident("file:" + privacy_path)
 privacy_build = ident("build:" + privacy_path)
@@ -372,6 +439,15 @@ add(
 )
 add(share_product_build, isa="PBXBuildFile", fileRef=share_product_ref)
 add(
+    widget_product_ref,
+    isa="PBXFileReference",
+    explicitFileType="wrapper.app-extension",
+    includeInIndex="0",
+    path=widget_product_path,
+    sourceTree="BUILT_PRODUCTS_DIR",
+)
+add(widget_product_build, isa="PBXBuildFile", fileRef=widget_product_ref)
+add(
     xctest_ref,
     isa="PBXFileReference",
     lastKnownFileType="wrapper.framework",
@@ -418,12 +494,26 @@ add(
     runOnlyForDeploymentPostprocessing="0",
 )
 add(
+    widget_sources_phase,
+    isa="PBXSourcesBuildPhase",
+    buildActionMask="2147483647",
+    files=widget_source_ids,
+    runOnlyForDeploymentPostprocessing="0",
+)
+add(
+    widget_frameworks_phase,
+    isa="PBXFrameworksBuildPhase",
+    buildActionMask="2147483647",
+    files=[],
+    runOnlyForDeploymentPostprocessing="0",
+)
+add(
     embed_phase,
     isa="PBXCopyFilesBuildPhase",
     buildActionMask="2147483647",
     dstPath="",
     dstSubfolderSpec="13",
-    files=[share_product_build],
+    files=[share_product_build, widget_product_build],
     name="Embed App Extensions",
     runOnlyForDeploymentPostprocessing="0",
 )
@@ -465,6 +555,20 @@ add(
     targetProxy=share_container_proxy_id,
 )
 add(
+    widget_container_proxy_id,
+    isa="PBXContainerItemProxy",
+    containerPortal=project_id,
+    proxyType=1,
+    remoteGlobalIDString=widget_target_id,
+    remoteInfo="ShortsLibraryWidget",
+)
+add(
+    widget_dependency_id,
+    isa="PBXTargetDependency",
+    target=widget_target_id,
+    targetProxy=widget_container_proxy_id,
+)
+add(
     target_dependency_id,
     isa="PBXTargetDependency",
     target=target_id,
@@ -477,7 +581,7 @@ add(
     buildConfigurationList=target_cfg_list,
     buildPhases=[sources_phase, frameworks_phase, resources_phase, embed_phase],
     buildRules=[],
-    dependencies=[share_dependency_id],
+    dependencies=[share_dependency_id, widget_dependency_id],
     name="ShortsLibrary",
     productName="ShortsLibrary",
     productReference=product_ref,
@@ -507,6 +611,19 @@ add(
     name="ShortsLibraryShare",
     productName="ShortsLibraryShare",
     productReference=share_product_ref,
+    productType="com.apple.product-type.app-extension",
+)
+
+add(
+    widget_target_id,
+    isa="PBXNativeTarget",
+    buildConfigurationList=widget_cfg_list,
+    buildPhases=[widget_sources_phase, widget_frameworks_phase],
+    buildRules=[],
+    dependencies=[],
+    name="ShortsLibraryWidget",
+    productName="ShortsLibraryWidget",
+    productReference=widget_product_ref,
     productType="com.apple.product-type.app-extension",
 )
 
@@ -611,6 +728,7 @@ entitlements_text = f'''<?xml version="1.0" encoding="UTF-8"?>
 '''
 (ROOT / app_entitlements_path).write_text(entitlements_text, encoding="utf-8")
 (ROOT / share_entitlements_path).write_text(entitlements_text, encoding="utf-8")
+(ROOT / widget_entitlements_path).write_text(entitlements_text, encoding="utf-8")
 
 share_overrides = {
     "CODE_SIGN_ENTITLEMENTS": share_entitlements_path,
@@ -629,6 +747,21 @@ share_release_settings = dict(release_settings)
 apply_preserved("ShortsLibrary", "Release", share_release_settings, existing_settings)
 share_release_settings.update(share_overrides)
 
+widget_overrides = {
+    "CODE_SIGN_ENTITLEMENTS": widget_entitlements_path,
+    "COPY_PHASE_STRIP": "NO",
+    "GENERATE_INFOPLIST_FILE": "NO",
+    "INFOPLIST_FILE": widget_info_path,
+    "PRODUCT_BUNDLE_IDENTIFIER": parent_bundle_id + ".widget",
+    "PRODUCT_NAME": "$(TARGET_NAME)",
+    "ASSETCATALOG_COMPILER_APPICON_NAME": "",
+    "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "",
+}
+widget_debug_settings = dict(debug_settings)
+widget_debug_settings.update(widget_overrides)
+widget_release_settings = dict(release_settings)
+widget_release_settings.update(widget_overrides)
+
 for config_id, name, settings in [
     (project_debug, "Debug", debug_settings),
     (project_release, "Release", release_settings),
@@ -638,6 +771,8 @@ for config_id, name, settings in [
     (test_release, "Release", test_release_settings),
     (share_debug, "Debug", share_debug_settings),
     (share_release, "Release", share_release_settings),
+    (widget_debug, "Debug", widget_debug_settings),
+    (widget_release, "Release", widget_release_settings),
 ]:
     add(config_id, isa="XCBuildConfiguration", buildSettings=settings, name=name)
 
@@ -673,6 +808,14 @@ add(
 )
 
 add(
+    widget_cfg_list,
+    isa="XCConfigurationList",
+    buildConfigurations=[widget_debug, widget_release],
+    defaultConfigurationIsVisible="0",
+    defaultConfigurationName="Release",
+)
+
+add(
     project_id,
     isa="PBXProject",
     attributes={
@@ -687,6 +830,10 @@ add(
                 "CreatedOnToolsVersion": "27.2",
                 "ProvisioningStyle": "Automatic",
             },
+            widget_target_id: {
+                "CreatedOnToolsVersion": "27.2",
+                "ProvisioningStyle": "Automatic",
+            },
         },
     },
     buildConfigurationList=project_cfg_list,
@@ -698,7 +845,7 @@ add(
     productRefGroup=products_group,
     projectDirPath="",
     projectRoot="",
-    targets=[target_id, share_target_id, test_target_id],
+    targets=[target_id, share_target_id, widget_target_id, test_target_id],
 )
 
 project = {

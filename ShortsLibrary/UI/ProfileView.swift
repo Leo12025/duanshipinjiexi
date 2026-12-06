@@ -18,11 +18,18 @@ struct ProfileView: View {
     @AppStorage("shorts.wifiOnly") private var wifiOnly = false
     @AppStorage("shorts.maxConcurrent") private var maxConcurrent = 1
     @AppStorage("shorts.notifyOnComplete") private var notifyOnComplete = true
+    @AppStorage("shorts.resumeDownloadsOnLaunch") private var resumeDownloadsOnLaunch = false
 
     @State private var showingQueue = false
     @State private var showingFollows = false
     @State private var showingAISettings = false
     @State private var showingRestore = false
+    @State private var showingLANMigration = false
+    @State private var showingStorage = false
+    @State private var showingTimeline = false
+    @State private var showingParserHealth = false
+    @State private var showingRestoreOptions = false
+    @State private var pendingRestoreURL: URL?
     @State private var loginPlatform: PlatformLogin?
     @State private var backupURL: URL?
     @State private var alertMessage: String?
@@ -73,6 +80,18 @@ struct ProfileView: View {
             .sheet(isPresented: $showingAISettings) {
                 AISettingsView()
             }
+            .sheet(isPresented: $showingLANMigration) {
+                LANMigrationView()
+            }
+            .sheet(isPresented: $showingStorage) {
+                StorageView()
+            }
+            .sheet(isPresented: $showingTimeline) {
+                TimelineView()
+            }
+            .sheet(isPresented: $showingParserHealth) {
+                ParserHealthView()
+            }
             .sheet(item: $loginPlatform) { platform in
                 PlatformLoginView(platform: platform)
             }
@@ -84,8 +103,18 @@ struct ProfileView: View {
                     ActivityView(items: [backupURL])
                 }
             }
-            .fileImporter(isPresented: $showingRestore, allowedContentTypes: [.json]) { result in
-                handleRestore(result)
+            .sheet(isPresented: $showingRestoreOptions) {
+                if let pendingRestoreURL {
+                    RestoreOptionsView(url: pendingRestoreURL) { options in
+                        performRestore(from: pendingRestoreURL, options: options)
+                    }
+                }
+            }
+            .fileImporter(
+                isPresented: $showingRestore,
+                allowedContentTypes: [.json, .data]
+            ) { result in
+                receiveRestore(result)
             }
             .alert("提示", isPresented: Binding(
                 get: { alertMessage != nil },
@@ -220,6 +249,24 @@ struct ProfileView: View {
             }
             .foregroundStyle(.primary)
 
+            Button { showingTimeline = true } label: {
+                SettingsRow(
+                    icon: "calendar.badge.clock",
+                    title: "时间线回顾",
+                    subtitle: "按月浏览、随机回放、去年今天"
+                )
+            }
+            .foregroundStyle(.primary)
+
+            Button { showingParserHealth = true } label: {
+                SettingsRow(
+                    icon: "heartbeat",
+                    title: "解析器健康",
+                    subtitle: "查看各平台成功率与失败类型"
+                )
+            }
+            .foregroundStyle(.primary)
+
             Toggle("仅 Wi-Fi 下载", isOn: wifiOnlyBinding)
             Picker("并发数", selection: maxConcurrentBinding) {
                 ForEach(1...4, id: \.self) { value in
@@ -227,6 +274,7 @@ struct ProfileView: View {
                 }
             }
             Toggle("下载完成通知", isOn: notifyOnCompleteBinding)
+            Toggle("启动时恢复未完成任务", isOn: $resumeDownloadsOnLaunch)
 
             Button {
                 Task { await requestNotifications() }
@@ -245,12 +293,38 @@ struct ProfileView: View {
     private var dataSection: some View {
         Section("数据管理") {
             Button { exportBackup() } label: {
-                SettingsRow(icon: "square.and.arrow.up.on.square", title: "导出创作者存档")
+                SettingsRow(
+                    icon: "square.and.arrow.up.on.square",
+                    title: "导出完整存档",
+                    subtitle: "包含资源库条目、媒体文件和创作者数据"
+                )
             }
             .foregroundStyle(.primary)
 
             Button { showingRestore = true } label: {
-                SettingsRow(icon: "square.and.arrow.down.on.square", title: "恢复创作者存档")
+                SettingsRow(
+                    icon: "square.and.arrow.down.on.square",
+                    title: "恢复/合并存档",
+                    subtitle: "可选择恢复范围与媒体冲突策略"
+                )
+            }
+            .foregroundStyle(.primary)
+
+            Button { showingLANMigration = true } label: {
+                SettingsRow(
+                    icon: "network",
+                    title: "局域网迁移/合并",
+                    subtitle: "在同一 Wi-Fi 下的设备间传输"
+                )
+            }
+            .foregroundStyle(.primary)
+
+            Button { showingStorage = true } label: {
+                SettingsRow(
+                    icon: "internaldrive",
+                    title: "存储用量与清理",
+                    subtitle: "按平台/月份统计，预览可清理内容"
+                )
             }
             .foregroundStyle(.primary)
 
@@ -312,25 +386,30 @@ struct ProfileView: View {
 
     private func exportBackup() {
         do {
-            backupURL = try LibraryBackup.export(in: modelContext)
+            backupURL = try LibraryBackup.exportArchive(in: modelContext)
         } catch {
             alertMessage = error.localizedDescription
         }
     }
 
-    private func handleRestore(_ result: Result<URL, Error>) {
+    private func receiveRestore(_ result: Result<URL, Error>) {
         switch result {
         case .success(let url):
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let count = try LibraryBackup.restore(from: url, in: modelContext)
-                CreatorMigrationService.runIfNeeded(in: modelContext)
-                alertMessage = "已恢复 \(count) 条创作者数据"
-            } catch {
-                alertMessage = error.localizedDescription
-            }
+            pendingRestoreURL = url
+            showingRestoreOptions = true
         case .failure(let error):
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    private func performRestore(from url: URL, options: LibraryRestoreOptions) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let count = try LibraryBackup.restore(from: url, options: options, in: modelContext)
+            CreatorMigrationService.runIfNeeded(in: modelContext)
+            alertMessage = "已恢复或合并 \(count) 条数据"
+        } catch {
             alertMessage = error.localizedDescription
         }
     }
