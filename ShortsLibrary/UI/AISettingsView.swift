@@ -14,6 +14,8 @@ struct AISettingsView: View {
     @AppStorage(AISettingsKey.imageMaxSize) private var imageMaxSize = 1024
     @AppStorage(AISettingsKey.summaryLanguage) private var summaryLanguage = "简体中文"
     @AppStorage(AISettingsKey.summaryStyle) private var summaryStyle = "简洁摘要"
+    @AppStorage(AISettingsKey.transcriptionEnabled) private var transcriptionEnabled = false
+    @AppStorage(AISettingsKey.transcriptionModel) private var transcriptionModel = "whisper-1"
 
     @State private var apiKey = ""
     @State private var message: String?
@@ -70,6 +72,13 @@ struct AISettingsView: View {
                         .disabled(!allowUpload)
                     Toggle("允许账号候选识别辅助", isOn: $accountAssistEnabled)
                         .disabled(!allowUpload)
+                    Toggle("总结前自动转写音频", isOn: $transcriptionEnabled)
+                        .disabled(!allowUpload)
+                    if transcriptionEnabled {
+                        TextField("转写模型，例如 whisper-1", text: $transcriptionModel)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                     Stepper(value: $frameCount, in: 1...12) {
                         Text("关键帧数量：\(frameCount)")
                     }
@@ -134,7 +143,11 @@ struct AISettingsView: View {
                 message = nil
             }
             .onChange(of: allowUpload) { _, newValue in
-                if !newValue { autoSummarize = false }
+                if !newValue {
+                    autoSummarize = false
+                    transcriptionEnabled = false
+                    accountAssistEnabled = false
+                }
             }
         }
     }

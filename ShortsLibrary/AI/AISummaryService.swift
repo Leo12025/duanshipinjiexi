@@ -61,6 +61,11 @@ final class AISummaryService {
     ) async throws -> AISummaryResult {
         guard AISettings.allowUpload else { throw AppError.aiUploadDisabled }
 
+        if AISettings.transcriptionEnabled,
+           item.aiTranscript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            _ = try? await TranscriptionService.transcribe(item: item, in: modelContext)
+        }
+
         if !force, item.aiStatus == "done", !item.aiSummary.isEmpty {
             return AISummaryResult(
                 summary: item.aiSummary,

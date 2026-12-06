@@ -113,6 +113,8 @@ enum AISettingsKey {
     static let imageMaxSize = "shorts.ai.imageMaxSize"
     static let summaryLanguage = "shorts.ai.summaryLanguage"
     static let summaryStyle = "shorts.ai.summaryStyle"
+    static let transcriptionEnabled = "shorts.ai.transcriptionEnabled"
+    static let transcriptionModel = "shorts.ai.transcriptionModel"
 
     static func keychainKey(for providerID: String) -> String {
         "shorts.ai.key.\(providerID)"
@@ -150,6 +152,16 @@ enum AISettings {
     static var summaryStyle: String {
         let value = UserDefaults.standard.string(forKey: AISettingsKey.summaryStyle) ?? ""
         return value.isEmpty ? "简洁摘要" : value
+    }
+
+    static var transcriptionEnabled: Bool {
+        UserDefaults.standard.bool(forKey: AISettingsKey.transcriptionEnabled)
+    }
+
+    static var transcriptionModel: String {
+        let value = UserDefaults.standard.string(forKey: AISettingsKey.transcriptionModel)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? "whisper-1" : value
     }
 
     static func supportsImages(providerID: String, model: String) -> Bool {
