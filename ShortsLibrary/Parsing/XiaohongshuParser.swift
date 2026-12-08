@@ -176,25 +176,34 @@ struct XiaohongshuParser: PlatformParser {
            let url = originalImageURL(fileID: fileID) {
             return url
         }
-        var detailRaw: String?
+
+        var candidates: [String] = []
+        if let raw = dictionary["urlDefault"] as? String { candidates.append(raw) }
         if let infoList = dictionary["infoList"] as? [Any] {
+            for scene in ["H5_DTL", "CRD_WM_WEBP", "WB_DFT", "WB_WEBP"] {
+                for entry in infoList {
+                    guard let info = entry as? [String: Any] else { continue }
+                    guard (info["imageScene"] as? String)?.uppercased() == scene,
+                          let raw = info["url"] as? String else { continue }
+                    candidates.append(raw)
+                }
+            }
             for entry in infoList {
                 guard let info = entry as? [String: Any] else { continue }
                 let scene = (info["imageScene"] as? String)?.uppercased() ?? ""
-                guard scene.isEmpty || scene == "H5_DTL" else { continue }
-                if let raw = info["url"] as? String, isNoteImageString(raw) {
-                    detailRaw = raw
-                    break
-                }
+                guard scene.isEmpty, let raw = info["url"] as? String else { continue }
+                candidates.append(raw)
             }
         }
-        if detailRaw == nil, let raw = dictionary["url"] as? String, isNoteImageString(raw) {
-            detailRaw = raw
+        if let raw = dictionary["url"] as? String { candidates.append(raw) }
+
+        for raw in candidates {
+            guard isNoteImageString(raw),
+                  let fileID = fileID(from: raw),
+                  let url = originalImageURL(fileID: fileID) else { continue }
+            return url
         }
-        guard let raw = detailRaw,
-              let fileID = fileID(from: raw),
-              let url = originalImageURL(fileID: fileID) else { return nil }
-        return url
+        return nil
     }
 
     private func fileID(from raw: String) -> String? {

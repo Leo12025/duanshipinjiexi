@@ -26,6 +26,22 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
 
     static let captureScript = #"""
     (() => {
+      window.__shortsSafeStringify = function (obj) {
+        function prune(value, ancestors) {
+          if (value === undefined) return null;
+          if (typeof value === 'function') return null;
+          if (value === null || typeof value !== 'object') return value;
+          if (ancestors.indexOf(value) !== -1) return null;
+          var next = ancestors.concat([value]);
+          if (Array.isArray(value)) return value.map(function (v) { return prune(v, next); });
+          var out = {};
+          for (var key in value) {
+            if (Object.prototype.hasOwnProperty.call(value, key)) out[key] = prune(value[key], next);
+          }
+          return out;
+        }
+        return JSON.stringify(prune(obj, []));
+      };
       if (window.__shortsCapturedJSON) return;
       window.__shortsCapturedJSON = [];
       const markers = [
@@ -59,6 +75,19 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
       };
     })();
     """#
+
+    static let xhsStateCaptureScript = """
+    (() => {
+      try {
+        var state = window.__INITIAL_STATE__;
+        var map = state && state.note && state.note.noteDetailMap;
+        if (!map || !window.__shortsSafeStringify) return null;
+        return window.__shortsSafeStringify({ note: { noteDetailMap: map } });
+      } catch (_) {
+        return null;
+      }
+    })()
+    """
 
     private func renderedHTML(from url: URL) async throws -> WebViewRenderResult {
         let configuration = WKWebViewConfiguration()
@@ -105,7 +134,8 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
             (() => ({
               html: document.documentElement.outerHTML,
               url: location.href,
-              captured: window.__shortsCapturedJSON || []
+              captured: window.__shortsCapturedJSON || [],
+              state: \(Self.xhsStateCaptureScript)
             }))()
             """
             webView.evaluateJavaScript(script) { [weak self] result, error in
@@ -120,6 +150,9 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
                         return
                     }
                     self.accumulatedCaptured.append(contentsOf: (dict["captured"] as? [String]) ?? [])
+                    if let state = dict["state"] as? String, !state.isEmpty {
+                        self.accumulatedCaptured.append(state)
+                    }
                     self.accumulatedCaptured = Array(Set(self.accumulatedCaptured))
 
                     let attemptCount = delays.count

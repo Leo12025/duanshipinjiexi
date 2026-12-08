@@ -378,6 +378,80 @@ final class ParserTests: XCTestCase {
         XCTAssertTrue(page.livePhotoVideos[0]?.absoluteString.contains("one.mp4") == true)
     }
 
+    func testXiaohongshuRealSnapshotStateCaptureFallbacks() throws {
+        let noteID = "69d8f08e000000002101140a"
+        let firstID = "1040g3k031uphhjvh2qkg5olmniv6d9a7gbn6lt8"
+        let secondID = "1040g3k031uphhjvh2qk05olmniv6d9a7derll4g"
+        let thirdID = "1040g3k031uphhjvh2qig5olmniv6d9a7pant2co"
+
+        let first: [String: Any] = [
+            "fileId": "notes_pre_post/\(firstID)",
+            "urlDefault": "http://sns-webpic-qc.xhscdn.com/202607160310/db340886237da8afad10f8c7c3cecc4d/notes_pre_post/\(firstID)!nd_dft_wgth_webp_3",
+            "livePhoto": true,
+            "infoList": [
+                ["imageScene": "WB_PRV", "url": "http://sns-webpic-qc.xhscdn.com/202607160310/5b8e45ec3531c8a43f0a9698c8dc2c04/notes_pre_post/\(firstID)!nd_prv_wgth_webp_3"],
+                ["imageScene": "WB_DFT", "url": "http://sns-webpic-qc.xhscdn.com/202607160310/db340886237da8afad10f8c7c3cecc4d/notes_pre_post/\(firstID)!nd_dft_wgth_webp_3"]
+            ],
+            "stream": [
+                "h264": [[
+                    "masterUrl": "http://sns-video-v6.xhscdn.com/stream/1/10/19/01e9d8f011572081010050039d776bf670_19.mp4?sign=be63df09266934cd7371a1347c5b49c2&t=6a5c787d",
+                    "backupUrls": ["http://sns-bak-v1.xhscdn.com/stream/1/10/19/01e9d8f011572081010050039d776bf670_19.mp4"]
+                ]]
+            ]
+        ]
+        let second: [String: Any] = [
+            "urlDefault": "http://sns-webpic-qc.xhscdn.com/202607160310/03a40c3eb079200013027f17057fe69a/notes_pre_post/\(secondID)!nd_dft_wgth_webp_3",
+            "livePhoto": true,
+            "infoList": [
+                ["imageScene": "WB_PRV", "url": "http://sns-webpic-qc.xhscdn.com/202607160310/e98226403a413b475ed9babe781f0c43/notes_pre_post/\(secondID)!nd_prv_wgth_webp_3"],
+                ["imageScene": "WB_DFT", "url": "http://sns-webpic-qc.xhscdn.com/202607160310/03a40c3eb079200013027f17057fe69a/notes_pre_post/\(secondID)!nd_dft_wgth_webp_3"]
+            ],
+            "stream": [
+                "h264": [[
+                    "masterUrl": "http://sns-video-v6.xhscdn.com/stream/1/10/19/01e9d8f0112f5a84010050039d776c0400_19.mp4?sign=72503df434d245c3be6963ce86715972&t=6a5c787d"
+                ]]
+            ]
+        ]
+        let third: [String: Any] = [
+            "livePhoto": true,
+            "infoList": [
+                ["imageScene": "WB_PRV", "url": "http://sns-webpic-qc.xhscdn.com/202607160310/d90a09dd93e88c007d4e27e61f542c14/notes_pre_post/\(thirdID)!nd_prv_wgth_webp_3"],
+                ["imageScene": "WB_DFT", "url": "http://sns-webpic-qc.xhscdn.com/202607160310/3e5d66bcfa8700c06339864cf30190bd/notes_pre_post/\(thirdID)!nd_dft_wgth_webp_3"]
+            ],
+            "stream": [
+                "h264": [[
+                    "masterUrl": "http://sns-video-v6.xhscdn.com/stream/1/10/19/01e9d8f0115720c1010050039d776c8029_19.mp4?sign=1e85c031a4ce89e824a9134efad31f42&t=6a5c787d"
+                ]]
+            ]
+        ]
+        let snapshot: [String: Any] = [
+            "note": [
+                "noteDetailMap": [
+                    noteID: [
+                        "note": [
+                            "noteId": noteID,
+                            "title": "wallpaper动态壁纸",
+                            "imageList": [first, second, third]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: snapshot)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let page = XiaohongshuParser().extractPageData(from: "<script>\(json)</script>")
+
+        XCTAssertEqual(page.images.map(\.absoluteString), [
+            "https://ci.xiaohongshu.com/notes_pre_post/\(firstID)",
+            "https://ci.xiaohongshu.com/notes_pre_post/\(secondID)",
+            "https://ci.xiaohongshu.com/notes_pre_post/\(thirdID)"
+        ])
+        XCTAssertEqual(page.livePhotoVideos.count, 3)
+        XCTAssertTrue(page.livePhotoVideos[0]?.absoluteString.contains("01e9d8f011572081010050039d776bf670_19.mp4?sign=be63df09266934cd7371a1347c5b49c2") == true)
+        XCTAssertTrue(page.livePhotoVideos[1]?.absoluteString.contains("01e9d8f0112f5a84010050039d776c0400_19.mp4") == true)
+        XCTAssertTrue(page.livePhotoVideos[2]?.absoluteString.contains("01e9d8f0115720c1010050039d776c8029_19.mp4") == true)
+    }
+
     func testXiaohongshuDOMImagesAreIgnored() {
         let html = #"""
         <html><body>

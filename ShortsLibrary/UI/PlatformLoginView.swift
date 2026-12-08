@@ -148,7 +148,8 @@ struct VerificationWebView: View {
         (() => ({
           html: document.documentElement.outerHTML,
           url: location.href,
-          captured: window.__shortsCapturedJSON || []
+          captured: window.__shortsCapturedJSON || [],
+          state: \(WebViewPageLoader.xhsStateCaptureScript)
         }))()
         """
         webView.evaluateJavaScript(script) { result, _ in
@@ -157,10 +158,14 @@ struct VerificationWebView: View {
                 return
             }
             let finalURL = URL(string: dict["url"] as? String ?? "") ?? webView.url ?? url
+            var captured = dict["captured"] as? [String] ?? []
+            if let state = dict["state"] as? String, !state.isEmpty {
+                captured.append(state)
+            }
             onDone((
                 html: dict["html"] as? String ?? "",
                 url: finalURL,
-                capturedJSON: dict["captured"] as? [String] ?? []
+                capturedJSON: captured
             ))
         }
     }
