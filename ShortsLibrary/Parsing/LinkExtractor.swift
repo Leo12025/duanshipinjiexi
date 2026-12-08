@@ -43,8 +43,15 @@ enum LinkExtractor {
 
     static func sourceId(from url: URL) -> String? {
         let components = url.pathComponents.filter { $0 != "/" }
-        if let last = components.last, last.count >= 8 {
+        if let last = components.last, last.count >= 8, last.allSatisfy(\.isNumber) {
             return last
+        }
+        let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        for name in ["video_id", "aweme_id", "note_id", "itemId"] {
+            if let value = queryItems.first(where: { $0.name == name })?.value,
+               value.count >= 8, value.allSatisfy(\.isNumber) {
+                return value
+            }
         }
         return nil
     }

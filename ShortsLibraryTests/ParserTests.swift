@@ -244,6 +244,60 @@ final class ParserTests: XCTestCase {
         })
     }
 
+    func testDouyinLivePhotoCompatibilityKeepsStaticAndVideoPair() {
+        let html = #"""
+        <script>{"aweme_detail":{"aweme_id":"7712104619417398250","images":[
+          {"url_list":["https://p3.douyinpic.com/obj/aweme_images/static1.jpg?x=1"],"live_photo_type":1,"video":{"play_addr":{"url_list":["https://v3-web.douyinvod.com/live1.mp4?x=1&watermark=1&logo_name=a"]}}},
+          {"url_list":["https://p3.douyinpic.com/obj/aweme_images/static2.jpg"]}
+        ]}}</script>
+        """#
+        let detail = DouyinParser().extractDetail(from: html)
+        XCTAssertEqual(detail.images.count, 2)
+        XCTAssertEqual(detail.livePhotoAssets.count, 2)
+        let paired = DouyinParser.alignedLivePhotoVideos(for: detail.images, assets: detail.livePhotoAssets)
+        XCTAssertEqual(paired.count, 2)
+        XCTAssertEqual(paired[0]?.absoluteString, "https://v3-web.douyinvod.com/live1.mp4?x=1")
+        XCTAssertNil(paired[1])
+        XCTAssertFalse(detail.videos.contains { $0.url.absoluteString.contains("live1.mp4") })
+    }
+
+    func testDouyinIDFallbacks() {
+        XCTAssertEqual(
+            LinkExtractor.sourceId(from: URL(string: "https://www.douyin.com/aweme/detail/7712104619417398250")!),
+            "7712104619417398250"
+        )
+        XCTAssertEqual(
+            LinkExtractor.sourceId(from: URL(string: "https://www.douyin.com/video/1?aweme_id=7712104619417398250")!),
+            "7712104619417398250"
+        )
+        XCTAssertEqual(
+            DouyinParser.extractSourceID(
+                from: URL(string: "https://www.douyin.com/video/1")!,
+                html: #"{"itemId":"7712104619417398250"}"#
+            ),
+            "7712104619417398250"
+        )
+    }
+
+    func testDouyinImagesDedupeIgnoringQuery() {
+        let html = #"""
+        <script>{"aweme_detail":{"images":[
+          {"url_list":["https://p3.douyinpic.com/obj/aweme_images/same.jpg?a=1"]},
+          {"url_list":["https://p3.douyinpic.com/obj/aweme_images/same.jpg?b=2"]}
+        ]}}</script>
+        """#
+        let detail = DouyinParser().extractDetail(from: html)
+        XCTAssertEqual(detail.images.count, 1)
+    }
+
+    func testDouyinQualityTypeNameContext() {
+        let html = #"""
+        <script>{"aweme_detail":{"video":{"bit_rate":[{"bitrate":4000000,"quality_type":{"name":"1080p"},"play_addr":{"url_list":["https://v3-web.douyinvod.com/video/q1080.mp4"]}}]}}}</script>
+        """#
+        let detail = DouyinParser().extractDetail(from: html)
+        XCTAssertTrue(detail.videos.contains { $0.context.contains("quality_type=1080p") })
+    }
+
     func testQualityHintFromStructuredJSON() {
         let html = #"""
         {"url":"https://cdn.example.com/video.mp4","width":1920,"height":1080,"bitrate":3000000}
@@ -450,6 +504,65 @@ final class ParserTests: XCTestCase {
         XCTAssertTrue(page.livePhotoVideos[0]?.absoluteString.contains("01e9d8f011572081010050039d776bf670_19.mp4?sign=be63df09266934cd7371a1347c5b49c2") == true)
         XCTAssertTrue(page.livePhotoVideos[1]?.absoluteString.contains("01e9d8f0112f5a84010050039d776c0400_19.mp4") == true)
         XCTAssertTrue(page.livePhotoVideos[2]?.absoluteString.contains("01e9d8f0115720c1010050039d776c8029_19.mp4") == true)
+    }
+
+    func testXiaohongshuLivePhotoParseResultIsDynamicAndKeepsPairing() throws {
+        let noteID = "6b0657f1000000002c00daed"
+        let fileID = "notes_uhdr/1040g3qg327vsfb6omq705osqjoc9t7d89ksbjk0"
+        let image = "http://sns-webpic-qc.xhscdn.com/202612081231/73314e474ad96f13f6d2e010140281cd/\(fileID)!h5_1080jpg"
+        let master = "http://sns-video-v4.xhscdn.com/stream/1/10/19/01eb0657f12d97d601005003a210c7ca3a_19.mp4?sign=8c0ac1e693b0e018508b2992cf6887ed&t=6b1c2579"
+        let item: [String: Any] = [
+            "fileId": fileID,
+            "url": image,
+            "infoList": [
+                ["imageScene": "H5_DTL", "url": image],
+                ["imageScene": "H5_PRV", "url": "http://sns-webpic-qc.xhscdn.com/202612081231/b7b20ee9b9088f81b36f7c716800dfae/\(fileID)!style_preview"]
+            ],
+            "livePhoto": true,
+            "stream": [
+                "h264": [[
+                    "masterUrl": master,
+                    "backupUrls": ["http://sns-bak-v1.xhscdn.com/stream/1/10/19/01eb0657f12d97d601005003a210c7ca3a_19.mp4"]
+                ]]
+            ]
+        ]
+        let snapshot: [String: Any] = [
+            "note": [
+                "noteDetailMap": [
+                    "note": ["note": ["noteId": noteID, "imageList": [item]]]
+                ]
+            ]
+        ]
+        let json = try XCTUnwrap(String(
+            data: try JSONSerialization.data(withJSONObject: snapshot),
+            encoding: .utf8
+        ))
+        let html = "<meta property=\"og:image\" content=\"\(image)\"><script>\(json)</script>"
+        let finalURL = URL(string: "https://www.xiaohongshu.com/discovery/item/\(noteID)")!
+        let parser = XiaohongshuParser()
+        let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
+        let page = parser.extractPageData(from: html)
+        let parsed = try parser.makeParsedMedia(
+            metadata: metadata,
+            page: page,
+            html: html,
+            finalURL: finalURL,
+            sourceId: noteID
+        )
+
+        XCTAssertEqual(parsed.kind, .dynamic)
+        XCTAssertTrue(parsed.videos.isEmpty)
+        XCTAssertEqual(parsed.images.count, 1)
+        XCTAssertEqual(parsed.images.first?.absoluteString, "https://ci.xiaohongshu.com/\(fileID)")
+        XCTAssertEqual(parsed.livePhotoVideos.count, 1)
+        XCTAssertEqual(parsed.livePhotoVideos.first ?? nil, URL(string: master))
+    }
+
+    func testXhsStateCaptureScriptSupportsSSRNoteData() {
+        let script = WebViewPageLoader.xhsStateCaptureScript
+        XCTAssertTrue(script.contains("__INITIAL_SSR_STATE__"))
+        XCTAssertTrue(script.contains("LAUNCHER_SSR_STORE_PAGE_DATA"))
+        XCTAssertTrue(script.contains("noteData"))
     }
 
     func testXiaohongshuDOMImagesAreIgnored() {

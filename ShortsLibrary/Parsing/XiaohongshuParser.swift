@@ -16,27 +16,64 @@ struct XiaohongshuParser: PlatformParser {
         }
         let (html, finalURL) = loaded
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
-        let authorIdentity = AuthorExtractor.extract(platform: .xiaohongshu, html: html, url: finalURL)
         let page = extractPageData(from: html)
 
         guard let sourceId = extractSourceID(from: finalURL, html: html) else {
             throw AppError.parsingFailed("无法提取小红书笔记 ID")
         }
 
-        var assets = metadata.imageURLs.compactMap { url -> ImageAsset? in
+        return try makeParsedMedia(
+            metadata: metadata,
+            page: page,
+            html: html,
+            finalURL: finalURL,
+            sourceId: sourceId
+        )
+    }
+
+    func makeParsedMedia(
+        metadata: PageMetadata,
+        page: PageData,
+        html: String,
+        finalURL: URL,
+        sourceId: String
+    ) throws -> ParsedMedia {
+        let authorIdentity = AuthorExtractor.extract(platform: .xiaohongshu, html: html, url: finalURL)
+        let metadataAssets = metadata.imageURLs.compactMap { url -> ImageAsset? in
             let host = url.host()?.lowercased() ?? ""
             guard host.contains("sns-webpic") else { return nil }
             guard !["mp4", "m3u8", "mov", "webm"].contains(url.pathExtension.lowercased()) else { return nil }
             guard let fileID = fileID(from: url.absoluteString),
                   let original = originalImageURL(fileID: fileID) else { return nil }
             return ImageAsset(url: original, livePhotoVideo: nil)
-        } + page.assets
+        }
+
+        var orderedAssets: [ImageAsset] = []
         var seenImage = Set<String>()
-        assets = assets.filter { seenImage.insert($0.url.mediaDedupeKey).inserted }
+        for asset in metadataAssets + page.assets {
+            let key = asset.url.mediaDedupeKey
+            guard seenImage.insert(key).inserted else {
+                if asset.livePhotoVideo != nil,
+                   let index = orderedAssets.firstIndex(where: {
+                       $0.url.mediaDedupeKey == key && $0.livePhotoVideo == nil
+                   }) {
+                    orderedAssets[index] = asset
+                }
+                continue
+            }
+            orderedAssets.append(asset)
+        }
+
         let videos = videoCandidates(metadata: metadata, page: page, html: html)
-        let images = MediaQualityHeuristic.sortedImages(assets.map(\.url))
-        let livePhotoVideos = assets.map(\.livePhotoVideo)
-        let kind = MediaKindResolver.resolve(videos: videos.count, images: images.count, audios: 0)
+        let images = MediaQualityHeuristic.sortedImages(orderedAssets.map(\.url))
+        let livePhotoVideos = orderedAssets.map(\.livePhotoVideo)
+        let hasLivePhoto = livePhotoVideos.contains { $0 != nil }
+        let kind = MediaKindResolver.resolve(
+            videos: videos.count,
+            images: images.count,
+            audios: 0,
+            isDynamic: hasLivePhoto
+        )
 
         guard !videos.isEmpty || !images.isEmpty else {
             throw AppError.noMedia
@@ -140,12 +177,8 @@ struct XiaohongshuParser: PlatformParser {
             if !result.videos.contains(url) { result.videos.append(url) }
         }
 
-        let livePattern = #""masterUrl"\s*:\s*"((?:[^"\\]|\\.)*)""#
-        for raw in captures(pattern: livePattern, in: html) {
-            guard let url = makeURL(from: raw) else { continue }
-            if !result.videos.contains(url) { result.videos.append(url) }
-        }
-
+        // Live Photo 的 masterUrl 只作为图片配对视频保存在 imageList 项中，
+        // 不能加入普通视频候选，否则整条笔记会被判成 .video 而丢失图片与 LIVE 配对。
         return result
     }
 

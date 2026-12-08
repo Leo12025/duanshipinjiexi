@@ -79,10 +79,28 @@ final class WebViewPageLoader: NSObject, WKNavigationDelegate {
     static let xhsStateCaptureScript = """
     (() => {
       try {
+        if (!window.__shortsSafeStringify) return null;
+        var stringify = window.__shortsSafeStringify;
         var state = window.__INITIAL_STATE__;
         var map = state && state.note && state.note.noteDetailMap;
-        if (!map || !window.__shortsSafeStringify) return null;
-        return window.__shortsSafeStringify({ note: { noteDetailMap: map } });
+        if (map && Object.keys(map).length) {
+          return stringify({ note: { noteDetailMap: map } });
+        }
+        var ssr = window.__INITIAL_SSR_STATE__;
+        if (!ssr) return null;
+        var roots = [ssr.LAUNCHER_SSR_STORE_PAGE_DATA, ssr.data, ssr];
+        for (var i = 0; i < roots.length; i++) {
+          var root = roots[i];
+          var noteData = root && root.noteData;
+          if (noteData && noteData.imageList && noteData.imageList.length) {
+            return stringify({ note: { noteDetailMap: { note: { note: noteData } } } });
+          }
+          var nested = root && root.note && root.note.noteDetailMap;
+          if (nested && Object.keys(nested).length) {
+            return stringify({ note: { noteDetailMap: nested } });
+          }
+        }
+        return null;
       } catch (_) {
         return null;
       }

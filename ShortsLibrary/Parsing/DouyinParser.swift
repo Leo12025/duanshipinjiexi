@@ -9,10 +9,21 @@ struct DouyinParser: PlatformParser {
         "RENDER_DATA", "_ROUTER_DATA", "_SSR_DATA"
     ]
 
+    private static let imageLiveVideoKeys = [
+        "video", "play_addr", "download_addr",
+        "animated_url_list", "animated_url", "gif_url_list", "gif_url",
+        "live_url_list", "live_url", "motion_url_list", "motion_url"
+    ]
+
     struct VideoSource {
         let url: URL
         let context: String
         var isConvertedNoWatermark: Bool = false
+    }
+
+    struct ImageAsset {
+        let url: URL
+        let livePhotoVideo: URL?
     }
 
     func parse(url: URL) async throws -> ParsedMedia {
@@ -26,7 +37,7 @@ struct DouyinParser: PlatformParser {
         let (html, finalURL) = loaded
         let metadata = HTMLMetadataExtractor.extract(html: html, finalURL: finalURL)
         let authorIdentity = AuthorExtractor.extract(platform: .douyin, html: html, url: finalURL)
-        let pageSourceID = extractSourceID(from: finalURL, html: html)
+        let pageSourceID = Self.extractSourceID(from: finalURL, html: html)
         let detail = extractDetail(from: html, matching: pageSourceID)
 
         let sourceId = pageSourceID ?? detail.sourceID
@@ -89,6 +100,8 @@ struct DouyinParser: PlatformParser {
             )
         }
         let images = MediaQualityHeuristic.sortedImages(imageURLs)
+        let livePhotoVideos = Self.alignedLivePhotoVideos(for: images, assets: detail.livePhotoAssets)
+        let hasLivePhoto = livePhotoVideos.contains { $0 != nil }
         if videos.isEmpty && images.isEmpty {
             if PublicPageLoader.requiresLogin(html: html) {
                 throw AppError.loginRequired(MediaSource.douyin.displayName)
@@ -96,9 +109,14 @@ struct DouyinParser: PlatformParser {
             throw AppError.parsingFailed("抖音页面未返回可解析的媒体，请稍后重试或手动录入")
         }
 
-        let kind: MediaKind = isImagePage && !images.isEmpty
-            ? (images.count == 1 ? .image : .imageText)
-            : MediaKindResolver.resolve(videos: videos.count, images: images.count, audios: 0)
+        let kind: MediaKind
+        if hasLivePhoto {
+            kind = MediaKindResolver.resolve(videos: 0, images: images.count, audios: 0, isDynamic: true)
+        } else if isImagePage && !images.isEmpty {
+            kind = images.count == 1 ? .image : .imageText
+        } else {
+            kind = MediaKindResolver.resolve(videos: videos.count, images: images.count, audios: 0)
+        }
         let title = detail.description ?? detail.title ?? metadata.title ?? "抖音内容 \(sourceId)"
 
         return ParsedMedia(
@@ -111,6 +129,7 @@ struct DouyinParser: PlatformParser {
             pageURL: finalURL,
             coverURL: metadata.image ?? MediaQualityHeuristic.bestCover(from: images),
             images: images,
+            livePhotoVideos: livePhotoVideos,
             videos: videos,
             audioURL: audioURL,
             needsAudioMux: kind == .video && audioURL != nil,
@@ -120,7 +139,7 @@ struct DouyinParser: PlatformParser {
         )
     }
 
-    private func extractSourceID(from url: URL, html: String) -> String? {
+    static func extractSourceID(from url: URL, html: String) -> String? {
         let components = url.pathComponents.filter { $0 != "/" }
         if let last = components.last, last.count >= 8, last.allSatisfy(\.isNumber) {
             return last
@@ -128,9 +147,11 @@ struct DouyinParser: PlatformParser {
 
         let patterns = [
             #"/video/(\d+)"#,
+            #"/aweme/detail/(\d+)"#,
             #"/note/(\d+)"#,
             #"/slides/(\d+)"#,
-            #""aweme_id"\s*:\s*"(\d+)""#,
+            #"[?&](?:video_id|aweme_id|note_id)=(\d+)"#,
+            #""(?:aweme_id|video_id|note_id|itemId)"\s*:\s*"?(\d+)""#,
             #""aweme_id"\s*:\s*(\d+)"#
         ]
         for pattern in patterns {
@@ -158,6 +179,7 @@ struct DouyinParser: PlatformParser {
         var author: String?
         var description: String?
         var images: [URL] = []
+        var livePhotoAssets: [ImageAsset] = []
         var videos: [VideoSource] = []
         var audioURL: URL?
         var playURI: String?
@@ -178,10 +200,12 @@ struct DouyinParser: PlatformParser {
         for text in texts {
             for object in jsonObjects(in: text) {
                 collect(from: object, into: &result, matching: sourceID)
+                result.livePhotoAssets.append(contentsOf: collectImageAssets(in: object))
             }
         }
 
         result.images = unique(result.images)
+        result.livePhotoAssets = mergedImageAssets(result.livePhotoAssets)
         result.videos = uniqueVideoSources(result.videos)
         return result
     }
@@ -262,12 +286,14 @@ struct DouyinParser: PlatformParser {
                 return
             }
             let contextLower = context.lowercased()
+            let inImagesContext = contextLower.contains("images")
             let isAuxiliaryContext = ["music", "audio", "bgm", "sound"].contains {
                 contextLower.contains($0)
             }
             for (key, child) in dictionary {
                 let lower = key.lowercased()
                 if lower.contains("avatar") { continue }
+                if inImagesContext && Self.imageLiveVideoKeys.contains(lower) { continue }
 
                 if result.sourceID == nil,
                    let value = child as? String,
@@ -307,6 +333,9 @@ struct DouyinParser: PlatformParser {
                         scalar = number.stringValue
                     } else if let text = child as? String {
                         scalar = text
+                    } else if let dictionary = child as? [String: Any],
+                              let name = dictionary["name"] as? String {
+                        scalar = name
                     } else {
                         scalar = ""
                     }
@@ -335,14 +364,7 @@ struct DouyinParser: PlatformParser {
     }
 
     private func add(_ raw: String, context: String, to result: inout DouyinDetail) {
-        var cleaned = raw
-            .replacingOccurrences(of: #"\/"#, with: "/")
-            .replacingOccurrences(of: #"\u002F"#, with: "/")
-            .replacingOccurrences(of: #"\u0026"#, with: "&")
-            .replacingOccurrences(of: "u0026", with: "&")
-            .replacingOccurrences(of: #"\u003D"#, with: "=")
-            .replacingOccurrences(of: "u003D", with: "=")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = Self.cleanedURLString(raw)
         let lowerCleaned = cleaned.lowercased()
         if !lowerCleaned.contains("://"),
            cleaned.hasPrefix("/"),
@@ -408,6 +430,155 @@ struct DouyinParser: PlatformParser {
                 result.videos.append(VideoSource(url: url, context: context))
             }
         }
+    }
+
+    private static func cleanedURLString(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: #"\/"#, with: "/")
+            .replacingOccurrences(of: #"\u002F"#, with: "/")
+            .replacingOccurrences(of: #"\u0026"#, with: "&")
+            .replacingOccurrences(of: "u0026", with: "&")
+            .replacingOccurrences(of: #"\u003D"#, with: "=")
+            .replacingOccurrences(of: "u003D", with: "=")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func firstURLString(in dictionary: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let text = dictionary[key] as? String, !text.isEmpty { return text }
+            if let array = dictionary[key] as? [Any] {
+                for item in array {
+                    if let text = item as? String, !text.isEmpty { return text }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func collectImageAssets(in value: Any) -> [ImageAsset] {
+        if let dictionary = value as? [String: Any] {
+            var assets: [ImageAsset] = []
+            if let images = dictionary["images"] as? [Any] {
+                for item in images {
+                    guard let image = item as? [String: Any],
+                          let asset = imageAsset(from: image) else { continue }
+                    assets.append(asset)
+                }
+            }
+            for (key, child) in dictionary where key.lowercased() != "images" {
+                assets.append(contentsOf: collectImageAssets(in: child))
+            }
+            return assets
+        }
+        if let array = value as? [Any] {
+            return array.flatMap { collectImageAssets(in: $0) }
+        }
+        return []
+    }
+
+    private func imageAsset(from image: [String: Any]) -> ImageAsset? {
+        let raw = firstURLString(
+            in: image,
+            keys: ["url_list", "origin_url", "url", "display_url", "download_url_list"]
+        )
+        guard let url = imageURL(from: raw) else { return nil }
+        let video = isDynamicImage(image) ? livePhotoVideoURL(from: image) : nil
+        return ImageAsset(url: url, livePhotoVideo: video)
+    }
+
+    private func imageURL(from raw: String?) -> URL? {
+        guard let raw, let url = URL(string: Self.cleanedURLString(raw)) else { return nil }
+        let host = url.host()?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        guard host.contains("douyinpic") || host.contains("byteimg") else { return nil }
+        guard !path.contains("avatar"), !path.contains("image-cut-tos-priv") else { return nil }
+        return url
+    }
+
+    private func livePhotoVideoURL(from image: [String: Any]) -> URL? {
+        if let video = image["video"] as? [String: Any] {
+            for key in ["play_addr", "download_addr"] {
+                guard let address = video[key] as? [String: Any],
+                      let raw = firstURLString(in: address, keys: ["url_list", "url"]),
+                      let url = liveVideoURL(from: raw) else { continue }
+                return url
+            }
+        }
+        for key in [
+            "animated_url_list", "animated_url", "gif_url_list", "gif_url",
+            "live_url_list", "live_url", "motion_url_list", "motion_url"
+        ] {
+            guard let raw = firstURLString(in: image, keys: [key]),
+                  let url = liveVideoURL(from: raw) else { continue }
+            return url
+        }
+        return nil
+    }
+
+    private func liveVideoURL(from raw: String) -> URL? {
+        var value = Self.cleanedURLString(raw)
+        for marker in ["&watermark=", "&logo_name="] {
+            if let range = value.range(of: marker) { value = String(value[..<range.lowerBound]) }
+        }
+        guard let url = URL(string: value), Self.isUsableVideoURL(url) else { return nil }
+        return url
+    }
+
+    private func isDynamicImage(_ image: [String: Any]) -> Bool {
+        if intValue(image["live_photo_type"]) == 1 || intValue(image["clip_type"]) == 5 { return true }
+        if image["video"] != nil { return true }
+        for key in ["is_animated", "animated"] where boolValue(image[key]) { return true }
+        for key in ["image_type", "type", "format"] {
+            let value = (image[key] as? String)?.lowercased() ?? ""
+            if ["animated", "live", "gif"].contains(value) { return true }
+        }
+        return false
+    }
+
+    private func intValue(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber { return number.intValue }
+        if let text = value as? String { return Int(text) }
+        return nil
+    }
+
+    private func boolValue(_ value: Any?) -> Bool {
+        if let flag = value as? Bool { return flag }
+        if let number = intValue(value) { return number == 1 }
+        return false
+    }
+
+    private static func imagePairKey(_ url: URL) -> String {
+        let path = url.path.lowercased()
+        return path.split(separator: "~", maxSplits: 1).first.map(String.init) ?? path
+    }
+
+    private func mergedImageAssets(_ assets: [ImageAsset]) -> [ImageAsset] {
+        var ordered: [ImageAsset] = []
+        var seen = Set<String>()
+        for asset in assets {
+            let key = Self.imagePairKey(asset.url)
+            guard seen.insert(key).inserted else {
+                if asset.livePhotoVideo != nil,
+                   let index = ordered.firstIndex(where: {
+                       Self.imagePairKey($0.url) == key && $0.livePhotoVideo == nil
+                   }) {
+                    ordered[index] = asset
+                }
+                continue
+            }
+            ordered.append(asset)
+        }
+        return ordered
+    }
+
+    static func alignedLivePhotoVideos(for images: [URL], assets: [ImageAsset]) -> [URL?] {
+        var videos: [String: URL] = [:]
+        for asset in assets {
+            guard let video = asset.livePhotoVideo else { continue }
+            let key = imagePairKey(asset.url)
+            if videos[key] == nil { videos[key] = video }
+        }
+        return images.map { videos[imagePairKey($0)] }
     }
 
     private func unique(_ urls: [URL]) -> [URL] {
